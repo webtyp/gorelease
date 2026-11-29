@@ -11,7 +11,7 @@ require (
 	webtyp.com/keyring v0.2.10
 	webtyp.com/lang v0.1.22
 	webtyp.com/selfupdate v0.0.11
-	webtyp.com/sitec v0.2.108
+	webtyp.com/sitec v0.2.109
 	webtyp.com/update v0.0.6
 )
 
