@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	webtyp.com/command v0.0.4
-	webtyp.com/crypto v0.0.30
+	webtyp.com/crypto v0.0.33
 	webtyp.com/deploy v0.2.115
 	webtyp.com/ghaction v0.1.2
 	webtyp.com/git v0.0.8
