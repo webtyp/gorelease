@@ -2,6 +2,7 @@ package gorelease
 
 import (
 	"fmt"
+	"strings"
 
 	"webtyp.com/ghaction"
 )
@@ -35,16 +36,7 @@ ls -l %s
 			list = append(list, fmt.Sprintf("%s/%s", t.GOOS, t.GOARCH))
 		}
 		// join without windows for loop, windows handled separately
-		return fmt.Sprintf("%s", func() string {
-			var s string
-			for i, t := range list {
-				if i > 0 {
-					s += " "
-				}
-				s += t
-			}
-			return s
-		}())
+		return strings.Join(list, " ")
 	}(), DistDir, DistDir, DistDir, ChecksumFile, DistDir)
 
 	publishRun := `set -euo pipefail

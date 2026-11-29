@@ -284,7 +284,3 @@ func TestReleaseOnly_Errors(t *testing.T) {
 		}
 	})
 }
-
-func cleanupEnv() {
-	_ = os.Remove(".env")
-}

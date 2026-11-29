@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"webtyp.com/gorelease"
 )
 
 // testChdir changes to the specified directory and returns a cleanup function.
@@ -65,16 +63,6 @@ func testCreateGoModule(moduleName string) (dir string, cleanup func()) {
 	}
 
 	return dir, cleanup
-}
-
-// newGoHandlerWithMock creates a Gorelease handler with a mock git.
-func newGoHandlerWithMock(t *testing.T, git *MockGitClient) *gorelease.Gorelease {
-	t.Helper()
-	h, err := gorelease.New(git)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return h
 }
 
 // MockGitClient for testing

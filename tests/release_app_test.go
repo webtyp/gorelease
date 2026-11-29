@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"webtyp.com/deploy"
@@ -152,8 +151,7 @@ func TestReleaseApp_NoDeployFile(t *testing.T) {
 }
 
 func TestReleaseApp_WrongTarget(t *testing.T) {
-	bad := strings.ReplaceAll(validDeployGo, "selfupdate.Server", " selfupdate.Target")
-	bad = `//go:build deploy
+	bad := `//go:build deploy
 
 package config
 
