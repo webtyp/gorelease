@@ -15,7 +15,7 @@ changed, err := ghaction.SyncWorkflow("../.github/workflows/release.yml", w)
 
 On every pushed `v*` tag it builds each `cmd/<name>` for `update.ReleaseTargets` as `update.AssetName`, writes `checksums.txt`, signs it keyless with Sigstore (`checksums.txt.sigstore.json`: the certificate names the repository, `release.yml` and the tag; no key exists) and creates the release once, whole. A public distribution repository turns on immutable releases. Updaters accept it with `keyless.Verify(sums, bundle, keyless.ReleaseOf("<owner/repo>"), tag)` from `webtyp.com/update/keyless`.
 
-`PrivateModules` (webtyp.com modules include private repositories) and `PublishTo` (another repository) use the repository secret `RELEASE_TOKEN`.
+`PrivateModules` (webtyp.com modules include private repositories) and `PublishTo` (another repository) use the repository secret `RELEASE_TOKEN`. `MovesActionTag: "v1"` keeps `owner/repo@v1` pointing at the latest release when the repository is also a GitHub Action.
 
 ## Usage as CLI
 

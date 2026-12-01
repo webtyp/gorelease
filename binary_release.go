@@ -12,9 +12,6 @@ import (
 // repositories or it publishes to another repository: GITHUB_TOKEN can do neither.
 const ReleaseTokenSecret = "RELEASE_TOKEN"
 
-// CosignInstaller is the action that puts cosign on the runner for the keyless signature.
-const CosignInstaller = "sigstore/cosign-installer@v3"
-
 const releaseDistDir = "dist"
 
 // BinaryRelease is the one recipe every webtyp binary release follows (audit D17): on each pushed v* tag it builds
@@ -28,6 +25,7 @@ type BinaryRelease struct {
 	Commands       []string // directories under cmd/ to build, e.g. {"webtyp"}
 	PublishTo      string   // "owner/repo" that receives the release; "" = the repository the workflow runs in
 	PrivateModules bool     // webtyp.com modules include private repositories: skip the public proxy, authenticate git
+	MovesActionTag string   // the repository is also a GitHub Action used as owner/repo@<tag> (e.g. "v1"): point that tag at each release
 }
 
 // Workflow is the release workflow of r, to be written at .github/workflows/update.ReleaseWorkflowFile.
@@ -54,11 +52,16 @@ git config --global url."https://x-access-token:${` + ReleaseTokenSecret + `}@gi
 	steps = append(steps,
 		ghaction.SetupGoStep(),
 		ghaction.WorkflowStep{Name: "Build the release binaries", Shell: "bash", Run: r.buildRun()},
-		ghaction.WorkflowStep{Name: "Install cosign", Uses: CosignInstaller},
+		ghaction.WorkflowStep{Name: "Install cosign", Uses: update.CosignInstallerAction},
 		ghaction.WorkflowStep{Name: "Sign the checksums (keyless)", Shell: "bash", Run: fmt.Sprintf(`set -euo pipefail
 cosign sign-blob --yes --new-bundle-format --bundle %s/%s %s/%s`, releaseDistDir, update.ChecksumsBundleAsset, releaseDistDir, update.ChecksumsAsset)},
 		ghaction.WorkflowStep{Name: "Publish the release", Shell: "bash", Env: []ghaction.KeyValue{{Key: "GH_TOKEN", Value: token}}, Run: r.publishRun()},
 	)
+	if r.MovesActionTag != "" {
+		steps = append(steps, ghaction.WorkflowStep{Name: "Move the " + r.MovesActionTag + " action tag", Shell: "bash", Run: `set -euo pipefail
+git tag -f ` + r.MovesActionTag + ` "${GITHUB_SHA}"
+git push origin -f ` + r.MovesActionTag})
+	}
 
 	return ghaction.Workflow{
 		Name:        "Release",

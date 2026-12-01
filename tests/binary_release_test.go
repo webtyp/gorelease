@@ -19,7 +19,7 @@ func TestBinaryRelease_BuildsSignsAndPublishesOnce(t *testing.T) {
 	}
 	for _, want := range []string{
 		"sha256sum * > " + update.ChecksumsAsset,
-		gorelease.CosignInstaller,
+		update.CosignInstallerAction,
 		"cosign sign-blob --yes --new-bundle-format --bundle dist/" + update.ChecksumsBundleAsset + " dist/" + update.ChecksumsAsset,
 		"id-token: write",
 		"contents: write",
@@ -45,5 +45,16 @@ func TestBinaryRelease_PrivateSourcePublishesElsewhere(t *testing.T) {
 	}
 	if strings.Contains(y, "secrets.GITHUB_TOKEN") {
 		t.Error("GITHUB_TOKEN cannot write another repository's release")
+	}
+}
+
+// A repository that is also an action (owner/repo@v1) moves that tag to each release, and only then.
+func TestBinaryRelease_MovesActionTag(t *testing.T) {
+	y := string(gorelease.BinaryRelease{Commands: []string{"tool"}, MovesActionTag: "v1"}.Workflow().Render())
+	if !strings.Contains(y, `git tag -f v1 "${GITHUB_SHA}"`) || !strings.Contains(y, "git push origin -f v1") {
+		t.Errorf("the action tag must follow the release:\n%s", y)
+	}
+	if strings.Contains(string(gorelease.BinaryRelease{Commands: []string{"tool"}}.Workflow().Render()), "git tag -f") {
+		t.Error("no action tag is moved unless MovesActionTag is set")
 	}
 }
