@@ -2,47 +2,37 @@ package main
 
 import (
 	"fmt"
-	gitmod "webtyp.com/git"
 	"os"
+	gitmod "webtyp.com/git"
 
 	"webtyp.com/gorelease"
 	keyring "webtyp.com/keyring/auto"
 )
 
+// Version is set by the release workflow (-X main.Version=<tag>).
+var Version string
+
 func main() {
+	if Version != "" {
+		gorelease.Version = Version
+	}
 	usage := func() {
-		fmt.Fprintf(os.Stderr, `gorelease - Create GitHub Release with cross-platform binaries
+		fmt.Fprintf(os.Stderr, `gorelease - publish a webtyp app's signed image release
 
 Usage:
     gorelease [tag]
     gorelease image [tag]
+    gorelease key
     gorelease version
 
-Arguments:
-    tag        Tag name (optional, uses latest tag if not provided)
-
 Commands:
-    image [tag] — build the webtyp app's container image (linux/amd64), push it to ghcr.io and print it pinned by digest. Needs Docker and 'gh auth refresh -s write:packages' once.
+    [tag]      In a webtyp app: build the image, sign the manifest and compose.yaml, create the Release in the same repository.
+    image [tag] — build the app's container image (linux/amd64), push it to ghcr.io and print it pinned by digest. Needs Docker and 'gh auth refresh -s write:packages' once.
     key        Print the publisher's public key (update.pub) in base64 and exit
     version    Print GORELEASE_VERSION and exit
 
-    In a webtyp app, gorelease [tag] builds the image, signs the manifest and compose.yaml, and creates the Release in the same repository.
-
-Publication:
-    If the current repository is PRIVATE, gorelease automatically attempts to
-    publish the release to a PUBLIC repository named after the current directory.
-    E.g. from ~/work/myapp with origin PRIVATE: publishes to <owner>/myapp.
-
-Features:
-    - Automatic target resolution (private source -> public distribution).
-    - SHA256 checksums generation and upload.
-    - Version injection (main.Version) and binary optimization (-s -w -trimpath).
-
-Examples:
-    gorelease
-    gorelease v1.2.3
-    gorelease version
-
+Binaries are never released from this machine: each repository's .github/workflows/release.yml
+(generated from gorelease.BinaryRelease) builds, signs keyless and publishes them on every pushed tag.
 `)
 	}
 
@@ -165,9 +155,7 @@ Examples:
 			os.Exit(1)
 		}
 	} else {
-		if err := goHandler.ReleaseOnly(tag, gh); err != nil {
-			fmt.Println("Release failed:", err)
-			os.Exit(1)
-		}
+		fmt.Println("Release failed:", gorelease.ErrBinaryReleaseIsCI)
+		os.Exit(1)
 	}
 }

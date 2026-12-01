@@ -1,36 +1,26 @@
 # gorelease
 <img src="docs/img/badges.svg">
 
-Create GitHub releases with cross-platform binaries for an existing tag.
+The release tool of webtyp: **the one recipe every webtyp binary release follows** (`BinaryRelease`) and the signed image release of self-hosted apps (`gorelease [tag]`).
 
-`gorelease` is a release-only tool: it does not create tags or commits. It cross-compiles a Go project's `cmd/` binaries for multiple platforms and uploads them as assets to a GitHub Release.
+## Binary releases: `BinaryRelease`
 
-The CLI binary (`cmd/gorelease`) is for local developer use. The GitHub Action (`webtyp/gorelease@v1`) is a **pure-bash composite action** generated from Go — no binary download, ~0MB overhead — that reuses the same DRY constants (`DefaultTargets`, `VersionLdFlag`, `DistDir`, etc.).
+Binaries are never released from a developer machine. Each repository with binaries generates its `.github/workflows/release.yml` from `BinaryRelease` and keeps it in sync with a test (like any `ghaction` workflow):
 
-## Installation (CLI)
-
-```bash
-go install webtyp.com/gorelease/cmd/gorelease@latest
+```go
+// tests/workflow_sync_test.go
+w := gorelease.BinaryRelease{Commands: []string{"webtyp"}, PublishTo: "webtyp/app", PrivateModules: true}.Workflow()
+changed, err := ghaction.SyncWorkflow("../.github/workflows/release.yml", w)
 ```
 
-## Usage as GitHub Action (pure bash)
+On every pushed `v*` tag it builds each `cmd/<name>` for `update.ReleaseTargets` as `update.AssetName`, writes `checksums.txt`, signs it keyless with Sigstore (`checksums.txt.sigstore.json`: the certificate names the repository, `release.yml` and the tag; no key exists) and creates the release once, whole. A public distribution repository turns on immutable releases. Updaters accept it with `keyless.Verify(sums, bundle, keyless.ReleaseOf("<owner/repo>"), tag)` from `webtyp.com/update/keyless`.
 
-```yaml
-- uses: webtyp/gorelease@v1
-  with:
-    tag: v1.2.3        # optional, defaults to latest tag (highest semver)
-  env:
-    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }} # required for gh CLI
-```
-
-Inputs: `tag` (optional), `setup-go` (default `'true'`, runs `actions/setup-go@v6` Node 24). No `version` input — the action is bash and does not download a binary.
-
-See [`action.yml`](./action.yml) for all inputs/outputs.
+`PrivateModules` (webtyp.com modules include private repositories) and `PublishTo` (another repository) use the repository secret `RELEASE_TOKEN`.
 
 ## Usage as CLI
 
 ```bash
-gorelease [tag]
+gorelease [tag]    # in a webtyp app only; elsewhere it refuses: binaries come from the release workflow
 gorelease image [tag]
 gorelease key      # prints publisher's public key
 gorelease version  # prints GORELEASE_VERSION
@@ -73,24 +63,8 @@ ci, err := gorelease.NewCI(gorelease.CIConfig{
 
 ## Documentation
 
-- [GORELEASE.md](docs/GORELEASE.md) — detailed CLI behavior, targets, requirements
-- [Flow Diagram](docs/diagrams/GORELEASE_FLOW.md) — visual representation of the process
-- [`action.yml`](./action.yml) — generated composite action (do not edit manually, edit `action_data.go`)
-
-## Development
-
-```bash
-go test ./...
-# Regenerates action.yml if out of sync (DRY: targets/ldflags from gorelease.go)
-```
-
-Action generation:
-- `gorelease.go` — DRY source of truth (`DefaultTargets`, `VersionLdFlag`, `DistDir`, `ChecksumFile`)
-- `action_data.go` — generates bash steps from those constants (no hard-coded strings)
-- `action.go`, `render.go`, `sync.go` render to `action.yml`
-- `tests/action_sync_test.go` keeps them in sync
-
-Actions use Node 24: `actions/checkout@v5`, `actions/setup-go@v6`.
+- [App Release Flow](docs/diagrams/APP_RELEASE_FLOW.md)
+- [Image Flow](docs/diagrams/IMAGE_FLOW.md)
 
 ## License
 
