@@ -26,7 +26,7 @@ type BinaryRelease struct {
 	PublishTo      string   // "owner/repo" that receives the release; "" = the repository the workflow runs in
 	PrivateModules bool     // webtyp.com modules include private repositories: skip the public proxy, authenticate git
 	MovesActionTag string   // the repository is also a GitHub Action used as owner/repo@<tag> (e.g. "v1"): point that tag at each release
-	Image          string   // also build ./Dockerfile (linux/amd64) and push it as <Image>:<tag>; the release names it pinned by digest in update.ImageAsset, covered by the signature
+	Image          string   // also build ./Dockerfile (linux/amd64; it copies dist/<command>-linux-amd64, already built) and push it as <Image>:<tag>; the release names it pinned by digest in update.ImageAsset, covered by the signature
 }
 
 // Workflow is the release workflow of r, to be written at .github/workflows/update.ReleaseWorkflowFile.
@@ -50,7 +50,10 @@ func (r BinaryRelease) Workflow() ghaction.Workflow {
 git config --global url."https://x-access-token:${` + ReleaseTokenSecret + `}@github.com/".insteadOf "https://github.com/"`,
 		})
 	}
-	steps = append(steps, ghaction.SetupGoStep())
+	steps = append(steps,
+		ghaction.SetupGoStep(),
+		ghaction.WorkflowStep{Name: "Build the release binaries", Shell: "bash", Run: r.buildRun()},
+	)
 	if r.Image != "" {
 		steps = append(steps, ghaction.WorkflowStep{
 			Name: "Build and push the image", Shell: "bash",
@@ -59,7 +62,9 @@ git config --global url."https://x-access-token:${` + ReleaseTokenSecret + `}@gi
 		})
 	}
 	steps = append(steps,
-		ghaction.WorkflowStep{Name: "Build the release binaries", Shell: "bash", Run: r.buildRun()},
+		ghaction.WorkflowStep{Name: "Write the checksums", Shell: "bash", Run: fmt.Sprintf(`set -euo pipefail
+(cd %s && sha256sum * > %s)
+ls -l %s`, releaseDistDir, update.ChecksumsAsset, releaseDistDir)},
 		ghaction.WorkflowStep{Name: "Install cosign", Uses: update.CosignInstallerAction},
 		ghaction.WorkflowStep{Name: "Sign the checksums (keyless)", Shell: "bash", Run: fmt.Sprintf(`set -euo pipefail
 cosign sign-blob --yes --new-bundle-format --bundle %s/%s %s/%s`, releaseDistDir, update.ChecksumsBundleAsset, releaseDistDir, update.ChecksumsAsset)},
@@ -85,7 +90,8 @@ git push origin -f ` + r.MovesActionTag})
 	}
 }
 
-// imageRun pushes <Image>:<tag> and writes its digest-pinned reference into the release before the checksums are
+// imageRun builds ./Dockerfile over the binaries already in dist (one build, no toolchain or git in the image), pushes
+// <Image>:<tag> and writes its digest-pinned reference into the release before the checksums are
 // taken, so the signature covers which image the release is: a consumer pulls the digest, never a moving tag.
 func (r BinaryRelease) imageRun() string {
 	registry := r.Image
@@ -93,12 +99,11 @@ func (r BinaryRelease) imageRun() string {
 		registry = registry[:i]
 	}
 	return fmt.Sprintf(`set -euo pipefail
-mkdir -p %s
 echo "${REGISTRY_TOKEN}" | docker login %s -u "${GITHUB_ACTOR}" --password-stdin
 docker build --platform linux/amd64 -t "%s:${GITHUB_REF_NAME}" .
 docker push "%s:${GITHUB_REF_NAME}"
 docker inspect --format '{{index .RepoDigests 0}}' "%s:${GITHUB_REF_NAME}" > %s/%s
-cat %s/%s`, releaseDistDir, registry, r.Image, r.Image, r.Image, releaseDistDir, update.ImageAsset, releaseDistDir, update.ImageAsset)
+cat %s/%s`, registry, r.Image, r.Image, r.Image, releaseDistDir, update.ImageAsset, releaseDistDir, update.ImageAsset)
 }
 
 // buildRun builds each command for each target, one line per binary: the names come from update.AssetName, the same
@@ -112,8 +117,7 @@ func (r BinaryRelease) buildRun() string {
 				t.GOOS, t.GOARCH, releaseDistDir, update.AssetName(cmd, t), cmd)
 		}
 	}
-	fmt.Fprintf(&b, "(cd %s && sha256sum * > %s)\nls -l %s", releaseDistDir, update.ChecksumsAsset, releaseDistDir)
-	return b.String()
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // publishRun creates the release once with every asset. Public webtyp repositories have immutable releases: a rerun
