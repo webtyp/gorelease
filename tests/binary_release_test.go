@@ -58,3 +58,22 @@ func TestBinaryRelease_MovesActionTag(t *testing.T) {
 		t.Error("no action tag is moved unless MovesActionTag is set")
 	}
 }
+
+// A release that also publishes an image names it pinned by digest inside the signed checksums, and pushes no
+// moving tag such as :latest.
+func TestBinaryRelease_ImagePinnedInsideTheSignature(t *testing.T) {
+	y := string(gorelease.BinaryRelease{Commands: []string{"tool"}, Image: "ghcr.io/acme/tool"}.Workflow().Render())
+	img := strings.Index(y, "> dist/"+update.ImageAsset)
+	sums := strings.Index(y, "sha256sum * > "+update.ChecksumsAsset)
+	if img < 0 || sums < 0 || img > sums {
+		t.Fatalf("image.txt must be written before the checksums are taken:\n%s", y)
+	}
+	for _, want := range []string{"packages: write", "docker login ghcr.io", `docker push "ghcr.io/acme/tool:${GITHUB_REF_NAME}"`, "RepoDigests"} {
+		if !strings.Contains(y, want) {
+			t.Errorf("release workflow lacks %q", want)
+		}
+	}
+	if strings.Contains(y, ":latest") {
+		t.Error("no moving tag: consumers pull the signed digest")
+	}
+}

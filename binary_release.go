@@ -26,6 +26,7 @@ type BinaryRelease struct {
 	PublishTo      string   // "owner/repo" that receives the release; "" = the repository the workflow runs in
 	PrivateModules bool     // webtyp.com modules include private repositories: skip the public proxy, authenticate git
 	MovesActionTag string   // the repository is also a GitHub Action used as owner/repo@<tag> (e.g. "v1"): point that tag at each release
+	Image          string   // also build ./Dockerfile (linux/amd64) and push it as <Image>:<tag>; the release names it pinned by digest in update.ImageAsset, covered by the signature
 }
 
 // Workflow is the release workflow of r, to be written at .github/workflows/update.ReleaseWorkflowFile.
@@ -49,8 +50,15 @@ func (r BinaryRelease) Workflow() ghaction.Workflow {
 git config --global url."https://x-access-token:${` + ReleaseTokenSecret + `}@github.com/".insteadOf "https://github.com/"`,
 		})
 	}
+	steps = append(steps, ghaction.SetupGoStep())
+	if r.Image != "" {
+		steps = append(steps, ghaction.WorkflowStep{
+			Name: "Build and push the image", Shell: "bash",
+			Env: []ghaction.KeyValue{{Key: "REGISTRY_TOKEN", Value: "${{ secrets.GITHUB_TOKEN }}"}},
+			Run: r.imageRun(),
+		})
+	}
 	steps = append(steps,
-		ghaction.SetupGoStep(),
 		ghaction.WorkflowStep{Name: "Build the release binaries", Shell: "bash", Run: r.buildRun()},
 		ghaction.WorkflowStep{Name: "Install cosign", Uses: update.CosignInstallerAction},
 		ghaction.WorkflowStep{Name: "Sign the checksums (keyless)", Shell: "bash", Run: fmt.Sprintf(`set -euo pipefail
@@ -63,14 +71,34 @@ git tag -f ` + r.MovesActionTag + ` "${GITHUB_SHA}"
 git push origin -f ` + r.MovesActionTag})
 	}
 
+	permissions := map[string]string{"contents": contents, "id-token": "write"}
+	if r.Image != "" {
+		permissions["packages"] = "write"
+	}
 	return ghaction.Workflow{
 		Name:        "Release",
 		On:          ghaction.On{Push: &ghaction.Push{Tags: []string{"v*"}}},
-		Permissions: map[string]string{"contents": contents, "id-token": "write"},
+		Permissions: permissions,
 		Jobs: map[string]ghaction.Job{
 			"release": {RunsOn: ghaction.DefaultRunsOn, Env: env, Steps: steps},
 		},
 	}
+}
+
+// imageRun pushes <Image>:<tag> and writes its digest-pinned reference into the release before the checksums are
+// taken, so the signature covers which image the release is: a consumer pulls the digest, never a moving tag.
+func (r BinaryRelease) imageRun() string {
+	registry := r.Image
+	if i := strings.Index(registry, "/"); i >= 0 {
+		registry = registry[:i]
+	}
+	return fmt.Sprintf(`set -euo pipefail
+mkdir -p %s
+echo "${REGISTRY_TOKEN}" | docker login %s -u "${GITHUB_ACTOR}" --password-stdin
+docker build --platform linux/amd64 -t "%s:${GITHUB_REF_NAME}" .
+docker push "%s:${GITHUB_REF_NAME}"
+docker inspect --format '{{index .RepoDigests 0}}' "%s:${GITHUB_REF_NAME}" > %s/%s
+cat %s/%s`, releaseDistDir, registry, r.Image, r.Image, r.Image, releaseDistDir, update.ImageAsset, releaseDistDir, update.ImageAsset)
 }
 
 // buildRun builds each command for each target, one line per binary: the names come from update.AssetName, the same
