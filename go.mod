@@ -8,7 +8,7 @@ require (
 	webtyp.com/deploy v0.2.120
 	webtyp.com/ghaction v0.1.2
 	webtyp.com/git v0.0.8
-	webtyp.com/keyring v0.2.10
+	webtyp.com/keyring v0.2.11
 	webtyp.com/lang v0.1.25
 	webtyp.com/selfupdate v0.0.24
 	webtyp.com/sitec v0.2.135
