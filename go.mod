@@ -96,7 +96,7 @@ require (
 	webtyp.com/calendar v0.1.0 // indirect
 	webtyp.com/color v0.1.2 // indirect
 	webtyp.com/context v0.0.23 // indirect
-	webtyp.com/css v0.4.39 // indirect
+	webtyp.com/css v0.4.40 // indirect
 	webtyp.com/dbus v0.1.1 // indirect
 	webtyp.com/device v0.1.3 // indirect
 	webtyp.com/dom v0.13.39 // indirect
