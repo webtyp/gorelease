@@ -10,7 +10,7 @@ require (
 	webtyp.com/git v0.0.11
 	webtyp.com/keyring v0.2.11
 	webtyp.com/lang v0.1.25
-	webtyp.com/selfupdate v0.0.24
+	webtyp.com/selfupdate v0.0.67
 	webtyp.com/sitec v0.2.136
 	webtyp.com/update v0.0.16
 )
