@@ -11,7 +11,7 @@ require (
 	webtyp.com/keyring v0.2.12
 	webtyp.com/lang v0.1.25
 	webtyp.com/selfupdate v0.0.69
-	webtyp.com/sitec v0.2.143
+	webtyp.com/sitec v0.2.144
 	webtyp.com/update v0.0.16
 )
 
@@ -54,7 +54,7 @@ require (
 	webtyp.com/minify/v2 v2.25.1 // indirect
 	webtyp.com/model v0.2.36 // indirect
 	webtyp.com/modfind v0.0.11 // indirect
-	webtyp.com/pwa v0.2.65 // indirect
+	webtyp.com/pwa v0.2.66 // indirect
 	webtyp.com/router v0.5.28 // indirect
 	webtyp.com/svg v0.3.55 // indirect
 	webtyp.com/time v0.6.8 // indirect
