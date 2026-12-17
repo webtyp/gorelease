@@ -10,17 +10,19 @@ import (
 )
 
 type imageTestDeps struct {
-	statusOut  string
-	statusErr  error
-	headOut    string
-	headErr    error
-	tagOut     string
-	tagErr     error
-	testErr    error
-	repoOut    string
-	repoErr    error
-	inspectOut string
-	inspectErr error
+	statusOut      string
+	statusErr      error
+	headOut        string
+	headErr        error
+	tagOut         string
+	tagErr         error
+	testErr        error
+	repoOut        string
+	repoErr        error
+	inspectOut     string
+	inspectErr     error
+	requireMigrate bool
+	builtPkgs      []string
 }
 
 func (d *imageTestDeps) Run(dir string, env []string, name string, args ...string) (string, error) {
@@ -42,6 +44,16 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 	case "gh repo":
 		return d.repoOut, d.repoErr
 	case "go build":
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "-o" {
+				if err := os.WriteFile(args[i+1], []byte("bin"), 0o755); err != nil {
+					return "", err
+				}
+			}
+		}
+		if len(args) > 0 {
+			d.builtPkgs = append(d.builtPkgs, args[len(args)-1])
+		}
 		return "", nil
 	case "docker build":
 		// docker build --platform linux/amd64 -t <ref> <ctx>
@@ -51,6 +63,11 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 		}
 		if _, err := os.Stat(filepath.Join(app, "web", "public", "index.html")); err != nil {
 			return "", err
+		}
+		if d.requireMigrate {
+			if _, err := os.Stat(filepath.Join(app, "migrate")); err != nil {
+				return "", err
+			}
 		}
 
 		return "", nil
@@ -73,7 +90,7 @@ func (d *imageTestDeps) Site(rootDir, outDir, appName string) error {
 type fakeGit struct { tag string }
 func (g fakeGit) GetLatestTag() (string, error) { return g.tag, nil }
 
-func setupApp(t *testing.T, withMigrate bool) string {
+func setupAppWithMigrateDir(t *testing.T, migrateRelDir string) string {
 	t.Helper()
 	dir := t.TempDir()
 	serverDir := filepath.Join(dir, "web", "server")
@@ -83,8 +100,8 @@ func setupApp(t *testing.T, withMigrate bool) string {
 	if err := os.WriteFile(filepath.Join(serverDir, "main.go"), []byte("package main"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if withMigrate {
-		migrateDir := filepath.Join(dir, "cmd", "migrate")
+	if migrateRelDir != "" {
+		migrateDir := filepath.Join(dir, migrateRelDir)
 		if err := os.MkdirAll(migrateDir, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -93,6 +110,14 @@ func setupApp(t *testing.T, withMigrate bool) string {
 		}
 	}
 	return dir
+}
+
+func setupApp(t *testing.T, withMigrate bool) string {
+	t.Helper()
+	if withMigrate {
+		return setupAppWithMigrateDir(t, filepath.Join("cmd", "migrate"))
+	}
+	return setupAppWithMigrateDir(t, "")
 }
 
 func TestImage_NotApp(t *testing.T) {
@@ -232,5 +257,49 @@ func TestImage_LatestTag(t *testing.T) {
 	}
 	if img.Tag != "v1.2.0" {
 		t.Errorf("got tag %q, want v1.2.0", img.Tag)
+	}
+}
+
+func TestImage_BuildsMigrateFromRoot(t *testing.T) {
+	dir := setupAppWithMigrateDir(t, "migrate")
+	g, err := gorelease.New(fakeGit{})
+	if err != nil { t.Fatal(err) }
+	g.SetRootDir(dir)
+
+	deps := &imageTestDeps{
+		headOut:        "abc123\n",
+		tagOut:         "abc123\n",
+		repoOut:        "acme/Shop\n",
+		inspectOut:     "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
+		requireMigrate: true,
+	}
+
+	if _, err := g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site}); err != nil {
+		t.Fatal(err)
+	}
+	if len(deps.builtPkgs) < 2 || deps.builtPkgs[1] != "./migrate" {
+		t.Errorf("builtPkgs = %v, want ./migrate", deps.builtPkgs)
+	}
+}
+
+func TestImage_BuildsMigrateFromCmd(t *testing.T) {
+	dir := setupAppWithMigrateDir(t, filepath.Join("cmd", "migrate"))
+	g, err := gorelease.New(fakeGit{})
+	if err != nil { t.Fatal(err) }
+	g.SetRootDir(dir)
+
+	deps := &imageTestDeps{
+		headOut:        "abc123\n",
+		tagOut:         "abc123\n",
+		repoOut:        "acme/Shop\n",
+		inspectOut:     "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
+		requireMigrate: true,
+	}
+
+	if _, err := g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site}); err != nil {
+		t.Fatal(err)
+	}
+	if len(deps.builtPkgs) < 2 || deps.builtPkgs[1] != "./cmd/migrate" {
+		t.Errorf("builtPkgs = %v, want ./cmd/migrate", deps.builtPkgs)
 	}
 }

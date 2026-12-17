@@ -23,8 +23,6 @@ var (
 const (
 	appServerEntry = "web/server/main.go"
 	appServerPkg   = "./web/server"
-	appMigrateDir  = "cmd/migrate"
-	appMigratePkg  = "./cmd/migrate"
 	appPublicDir   = "web/public"
 	imageRegistry  = "ghcr.io/"
 	imagePlatform  = "linux/amd64"
@@ -46,6 +44,8 @@ ENTRYPOINT ["/app/server"]
 `
 
 var crossEnv = []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64"}
+
+var appMigrateDirs = []string{"migrate", "cmd/migrate"}
 
 // Image is a pushed container image, pinned by its digest.
 type Image struct {
@@ -128,9 +128,12 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	if _, err := run(root, crossEnv, "go", "build", "-trimpath", "-ldflags", "-s -w", "-o", filepath.Join(app, ctxServer), appServerPkg); err != nil {
 		return Image{}, err
 	}
-	if _, err := os.Stat(filepath.Join(root, appMigrateDir)); err == nil {
-		if _, err := run(root, crossEnv, "go", "build", "-trimpath", "-ldflags", "-s -w", "-o", filepath.Join(app, ctxMigrate), appMigratePkg); err != nil {
-			return Image{}, err
+	for _, dir := range appMigrateDirs {
+		if _, err := os.Stat(filepath.Join(root, dir)); err == nil {
+			if _, err := run(root, crossEnv, "go", "build", "-trimpath", "-ldflags", "-s -w", "-o", filepath.Join(app, ctxMigrate), "./"+dir); err != nil {
+				return Image{}, err
+			}
+			break
 		}
 	}
 	if err := os.WriteFile(filepath.Join(ctx, dockerfileName), []byte(dockerfile), 0o644); err != nil {

@@ -41,7 +41,7 @@ It refuses to build if the working tree is dirty, the tag is not at HEAD, or tes
 | Path in the image | Built from |
 |---|---|
 | `/app/server` | `./web/server` — the entrypoint |
-| `/app/migrate` | `./cmd/migrate`, only if that folder exists |
+| `/app/migrate` | `migrate/` (or `cmd/migrate/`), only if that folder exists |
 | `/app/web/public` | the site, built in release mode by `webtyp.com/sitec` |
 | `/app/certs` | an empty folder for the TLS certificate volume |
 
