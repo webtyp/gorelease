@@ -11,7 +11,7 @@ require (
 	webtyp.com/keyring v0.2.12
 	webtyp.com/lang v0.1.25
 	webtyp.com/selfupdate v0.0.69
-	webtyp.com/sitec v0.2.145
+	webtyp.com/sitec v0.2.146
 	webtyp.com/update v0.0.16
 )
 
@@ -46,7 +46,7 @@ require (
 	webtyp.com/fmt v1.0.5 // indirect
 	webtyp.com/font v0.0.8 // indirect
 	webtyp.com/goesm v0.1.3 // indirect
-	webtyp.com/html v0.0.41 // indirect
+	webtyp.com/html v0.0.42 // indirect
 	webtyp.com/image v0.1.30 // indirect
 	webtyp.com/input v0.2.20 // indirect
 	webtyp.com/js v0.1.13 // indirect
@@ -54,7 +54,7 @@ require (
 	webtyp.com/minify/v2 v2.25.1 // indirect
 	webtyp.com/model v0.2.36 // indirect
 	webtyp.com/modfind v0.0.11 // indirect
-	webtyp.com/pwa v0.2.66 // indirect
+	webtyp.com/pwa v0.2.67 // indirect
 	webtyp.com/router v0.5.28 // indirect
 	webtyp.com/svg v0.3.56 // indirect
 	webtyp.com/time v0.6.8 // indirect
