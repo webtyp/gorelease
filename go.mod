@@ -11,7 +11,7 @@ require (
 	webtyp.com/keyring v0.2.13
 	webtyp.com/lang v0.1.25
 	webtyp.com/selfupdate v0.0.69
-	webtyp.com/sitec v0.2.149
+	webtyp.com/sitec v0.2.150
 	webtyp.com/update v0.0.17
 )
 
@@ -47,7 +47,7 @@ require (
 	webtyp.com/font v0.0.8 // indirect
 	webtyp.com/goesm v0.1.3 // indirect
 	webtyp.com/html v0.0.42 // indirect
-	webtyp.com/image v0.1.36 // indirect
+	webtyp.com/image v0.1.37 // indirect
 	webtyp.com/input v0.2.20 // indirect
 	webtyp.com/js v0.1.14 // indirect
 	webtyp.com/json v0.5.40 // indirect
