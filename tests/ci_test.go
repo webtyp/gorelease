@@ -23,6 +23,11 @@ func (m mapKeyStore) Set(key, value string) error {
 	return nil
 }
 
+func (m mapKeyStore) Delete(key string) error {
+	delete(m, key)
+	return nil
+}
+
 func TestCI_Validation(t *testing.T) {
 	store := make(mapKeyStore)
 	_, err := gorelease.NewCI(gorelease.CIConfig{RootDir: "", KeyStore: store})
@@ -37,6 +42,8 @@ func TestCI_Validation(t *testing.T) {
 }
 
 func TestCI_Check_KeyAndGit(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
 	store := make(mapKeyStore)
 	ci, err := gorelease.NewCI(gorelease.CIConfig{
 		RootDir:  ".",
@@ -59,11 +66,16 @@ func TestCI_Check_KeyAndGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Expected: 1 key missing (FixAutomatic), 1 dirty tree (FixManual), 1 no tag (FixManual)
-	if len(missing) != 3 {
-		t.Fatalf("expected 3 missing items, got %d: %+v", len(missing), missing)
+	// Expected: key and GitHub permission to publish images (FixAutomatic), dirty tree and no tag (FixManual)
+	if len(missing) != 4 {
+		t.Fatalf("expected 4 missing items, got %d: %+v", len(missing), missing)
+	}
+	if missing[1].Item != "GitHub permission to publish images" || missing[1].Fix != deploy.FixAutomatic {
+		t.Fatalf("the permission to push images must be an automatic fix (D38), got %+v", missing[1])
 	}
 
+	// In CI the runner's token is the permission; Provision then only creates the signing key.
+	t.Setenv("GH_TOKEN", "ci-token")
 	// Run Provision: creates signing key
 	if err := ci.Provision(deploy.Plan{}, deploy.Job{}); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package gorelease
 import (
 	"errors"
 
+	gitmod "webtyp.com/git"
 	"webtyp.com/keyring"
 )
 
@@ -38,4 +39,33 @@ func OpenKeyStore(p keyring.Provider) (KeyStore, error) {
 		return nil, err
 	}
 	return personal, nil
+}
+
+// RegistryToken is the token docker push signs in to ghcr.io with: GH_TOKEN/GITHUB_TOKEN in CI, otherwise webtyp's
+// own write:packages token in store (D38). The first time, it opens the browser on GitHub's device page, logs the
+// code through log and waits for the person's «Authorize»; the gh session is never touched.
+// Example: deps := gorelease.AppDeps{Token: func() (string, error) { return gorelease.RegistryToken(kr, log) }}
+func RegistryToken(store KeyStore, log func(...any)) (string, error) {
+	if tok := ciToken(); tok != "" {
+		return tok, nil
+	}
+	if store == nil {
+		return "", ErrNoKeyStore
+	}
+	auth := gitmod.NewGitHubOAuth()
+	auth.SetStore(store)
+	auth.SetLog(log)
+	return auth.PackagesToken()
+}
+
+// hasRegistryToken reports whether a push would need the person's authorization first.
+func hasRegistryToken(store KeyStore) (bool, error) {
+	if ciToken() != "" {
+		return true, nil
+	}
+	_, err := store.Get(gitmod.PackagesTokenKey)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }

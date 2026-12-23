@@ -30,10 +30,11 @@ var (
 	ErrNoKeyStore = errors.New("gorelease: a key store is required to sign the manifest")
 )
 
-// KeyStore holds the publisher's private signing key; *keyring.Keyring satisfies it.
+// KeyStore holds the publisher's private signing key and webtyp's token to push images; *keyring.Keyring satisfies it.
 type KeyStore interface {
 	Get(key string) (string, error)
 	Set(key, value string) error
+	Delete(key string) error
 }
 
 // EnsureSigningKey loads the publisher's P-256 key pair from store, creating and saving it on first use.
@@ -95,6 +96,9 @@ func (g *Gorelease) ReleaseApp(tag string, gh GitHubClient, store KeyStore, deps
 	pub, priv, err := EnsureSigningKey(store)
 	if err != nil {
 		return err
+	}
+	if deps.Token == nil {
+		deps.Token = func() (string, error) { return RegistryToken(store, g.log) }
 	}
 	img, err := g.BuildImage(tag, deps)
 	if err != nil {

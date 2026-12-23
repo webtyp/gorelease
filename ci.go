@@ -19,6 +19,7 @@ type CIConfig struct {
 	GitHub   GitHubClient
 	GitCmd   func(dir string, args ...string) (string, error)
 	AppDeps  AppDeps
+	Log      func(...any) // where the GitHub authorization code is shown (D38); nil = nowhere
 }
 
 // CI implements deploy.CI for publishing releases from the local developer machine.
@@ -28,6 +29,7 @@ type CI struct {
 	gh       GitHubClient
 	gitCmd   func(dir string, args ...string) (string, error)
 	appDeps  AppDeps
+	log      func(...any)
 }
 
 var _ deploy.CI = (*CI)(nil)
@@ -41,6 +43,10 @@ func NewCI(cfg CIConfig) (*CI, error) {
 	if cfg.KeyStore == nil {
 		return nil, ErrNoKeyStore
 	}
+	log := cfg.Log
+	if log == nil {
+		log = func(...any) {}
+	}
 	gitCmd := cfg.GitCmd
 	if gitCmd == nil {
 		gitCmd = defaultGitCmd
@@ -51,6 +57,7 @@ func NewCI(cfg CIConfig) (*CI, error) {
 		gh:       cfg.GitHub,
 		gitCmd:   gitCmd,
 		appDeps:  cfg.AppDeps,
+		log:      log,
 	}, nil
 }
 
@@ -68,6 +75,16 @@ func (c *CI) Check(p deploy.Plan, job deploy.Job) ([]deploy.Missing, error) {
 		})
 	} else if err != nil {
 		return nil, err
+	}
+
+	if has, err := hasRegistryToken(c.keyStore); err != nil {
+		return nil, err
+	} else if !has {
+		missing = append(missing, deploy.Missing{
+			Item: lang.Text("GitHub permission to publish images"),
+			Why:  lang.Text("Pushing the app image to ghcr.io needs your one-time approval on GitHub"),
+			Fix:  deploy.FixAutomatic,
+		})
 	}
 
 	status, err := c.gitCmd(c.rootDir, "status", "--porcelain")
@@ -100,7 +117,10 @@ func (c *CI) Check(p deploy.Plan, job deploy.Job) ([]deploy.Missing, error) {
 }
 
 func (c *CI) Provision(p deploy.Plan, job deploy.Job) error {
-	_, _, err := EnsureSigningKey(c.keyStore)
+	if _, _, err := EnsureSigningKey(c.keyStore); err != nil {
+		return err
+	}
+	_, err := RegistryToken(c.keyStore, c.log)
 	return err
 }
 
@@ -116,8 +136,12 @@ func (c *CI) Release(p deploy.Plan) (deploy.Run, error) {
 		return deploy.Run{}, ErrTagNotAtHead
 	}
 
-	g := &Gorelease{rootDir: c.rootDir}
-	if err := g.ReleaseApp(tag, c.gh, c.keyStore, c.appDeps); err != nil {
+	g := &Gorelease{rootDir: c.rootDir, log: c.log, consoleOutput: func(s string) { c.log(s) }}
+	deps := c.appDeps
+	if deps.Token == nil {
+		deps.Token = func() (string, error) { return RegistryToken(c.keyStore, c.log) }
+	}
+	if err := g.ReleaseApp(tag, c.gh, c.keyStore, deps); err != nil {
 		return deploy.Run{}, err
 	}
 

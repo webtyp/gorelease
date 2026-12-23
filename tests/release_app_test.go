@@ -35,6 +35,11 @@ func (m *memKeyStore) Set(key, value string) error {
 	return nil
 }
 
+func (m *memKeyStore) Delete(key string) error {
+	delete(m.data, key)
+	return nil
+}
+
 type captureGH struct {
 	tag        string
 	targetRepo string
@@ -214,7 +219,7 @@ func TestReleaseApp_PublishesSignedRelease(t *testing.T) {
 		inspectOut: "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
 	}
 
-	if err := g.ReleaseApp("v1.2.0", gh, store, gorelease.AppDeps{Run: deps.Run, Site: deps.Site}); err != nil {
+	if err := g.ReleaseApp("v1.2.0", gh, store, gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token}); err != nil {
 		t.Fatal(err)
 	}
 	if gh.tag != "v1.2.0" {

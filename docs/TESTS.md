@@ -13,8 +13,8 @@
 | [TestImage_BuildsMigrateFromCmd](../tests/image_test.go) | Image Builds Migrate From Cmd |
 | [TestImage_BuildsMigrateFromRoot](../tests/image_test.go) | Image Builds Migrate From Root |
 | [TestImage_DirtyTree](../tests/image_test.go) | Image Dirty Tree |
-| [TestImage_NoPackagesScope](../tests/image_test.go) | Image No Packages Scope |
-| [TestImage_PushSignsInWithTheGhSession](../tests/image_test.go) | Image Push Signs In With The Gh Session |
+| [TestImage_NoRegistryToken](../tests/image_test.go) | Image No Registry Token |
+| [TestImage_PushSignsInWithTheRegistryToken](../tests/image_test.go) | Image Push Signs In With The Registry Token |
 | [TestImage_LatestTag](../tests/image_test.go) | Image Latest Tag |
 | [TestImage_NoDigest](../tests/image_test.go) | Image No Digest |
 | [TestImage_NoMigrate](../tests/image_test.go) | Image No Migrate |

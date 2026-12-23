@@ -27,7 +27,7 @@ Usage:
 
 Commands:
     [tag]      In a webtyp app: build the image, sign the manifest and compose.yaml, create the Release in the same repository.
-    image [tag] — build the app's container image (linux/amd64), push it to ghcr.io and print it pinned by digest. Needs Docker and a gh session with write:packages ('gh auth refresh -h github.com -s write:packages' once).
+    image [tag] — build the app's container image (linux/amd64), push it to ghcr.io and print it pinned by digest. Needs Docker; the first time it opens GitHub in the browser for your one-click approval.
     key        Print the publisher's public key (update.pub) in base64 and exit
     version    Print GORELEASE_VERSION and exit
 
@@ -74,7 +74,13 @@ Binaries are never released from this machine: each repository's .github/workflo
 			tag = os.Args[2]
 		}
 
-		img, err := g.BuildImage(tag, gorelease.AppDeps{})
+		kr, err := gorelease.OpenKeyStore(keyring.Provider())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+		logErr := func(a ...any) { fmt.Fprintln(os.Stderr, a...) }
+		img, err := g.BuildImage(tag, gorelease.AppDeps{Token: func() (string, error) { return gorelease.RegistryToken(kr, logErr) }})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
