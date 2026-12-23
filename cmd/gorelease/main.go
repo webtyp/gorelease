@@ -27,7 +27,7 @@ Usage:
 
 Commands:
     [tag]      In a webtyp app: build the image, sign the manifest and compose.yaml, create the Release in the same repository.
-    image [tag] — build the app's container image (linux/amd64), push it to ghcr.io and print it pinned by digest. Needs Docker and 'gh auth refresh -s write:packages' once.
+    image [tag] — build the app's container image (linux/amd64), push it to ghcr.io and print it pinned by digest. Needs Docker and a gh session with write:packages ('gh auth refresh -h github.com -s write:packages' once).
     key        Print the publisher's public key (update.pub) in base64 and exit
     version    Print GORELEASE_VERSION and exit
 
@@ -43,7 +43,7 @@ Binaries are never released from this machine: each repository's .github/workflo
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "key" {
-		kr, err := keyring.NewKeyring("gorelease")
+		kr, err := gorelease.OpenKeyStore(keyring.Provider())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
@@ -98,42 +98,9 @@ Binaries are never released from this machine: each repository's .github/workflo
 
 	log := func(args ...any) { fmt.Println(args...) }
 
-	// In CI the runner provides GH_TOKEN/GITHUB_TOKEN; keyring is unavailable.
-	// When a token is present we bypass the keyring-based OAuth device flow
-	// and let `gh` authenticate via the environment variable.
-	ghToken := os.Getenv("GH_TOKEN")
-	if ghToken == "" {
-		ghToken = os.Getenv("GITHUB_TOKEN")
-	}
-
-	var gh *gitmod.GitHub
-	if ghToken != "" {
-		// CI mode: gh CLI will pick up GH_TOKEN automatically.
-		gh = &gitmod.GitHub{}
-		gh.SetLog(log)
-		// Still allow git auth retries to use the token-backed gh session.
-		// Fallback to no-op retrier if keyring is unavailable.
-		if kr, err := keyring.NewKeyring("gorelease"); err == nil {
-			auth := gitmod.NewGitHubOAuth()
-			auth.SetStore(kr)
-			git.SetAuthRetrier(auth)
-		}
-	} else {
-		auth := gitmod.NewGitHubOAuth()
-		kr, err := keyring.NewKeyring("gorelease")
-		if err != nil {
-			fmt.Println("Error:", err)
-			os.Exit(1)
-		}
-		auth.SetStore(kr)
-		git.SetAuthRetrier(auth)
-
-		gh, err = gitmod.NewGitHub(log, kr)
-		if err != nil {
-			fmt.Println("GitHub error:", err)
-			os.Exit(1)
-		}
-	}
+	// The gh session (or GH_TOKEN in CI) is used as it is: gorelease never signs in on its own.
+	gh := &gitmod.GitHub{}
+	gh.SetLog(log)
 
 	goHandler, err := gorelease.New(git)
 	if err != nil {
@@ -145,7 +112,7 @@ Binaries are never released from this machine: each repository's .github/workflo
 	goHandler.SetConsoleOutput(func(s string) { fmt.Println(s) })
 
 	if gorelease.IsApp(".") {
-		kr, err := keyring.NewKeyring("gorelease")
+		kr, err := gorelease.OpenKeyStore(keyring.Provider())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)

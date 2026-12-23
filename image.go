@@ -2,6 +2,8 @@ package gorelease
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +20,10 @@ var (
 	ErrTagNotAtHead = errors.New("gorelease: the tag does not point at the current commit")
 	ErrTestsFailed  = errors.New("gorelease: gotest failed; nothing was published")
 	ErrNoDigest     = errors.New("gorelease: the registry did not report the image digest")
+	// ErrNoGitHubSession: neither GH_TOKEN/GITHUB_TOKEN nor a gh session gives a token to push the image.
+	ErrNoGitHubSession = errors.New("gorelease: no GitHub session; run: gh auth login -h github.com -s write:packages")
+	// ErrNoPackagesScope: the gh session cannot push to ghcr.io.
+	ErrNoPackagesScope = errors.New("gorelease: the gh session cannot push images; run: gh auth refresh -h github.com -s write:packages")
 )
 
 const (
@@ -30,6 +36,10 @@ const (
 	ctxServer      = "server"
 	ctxMigrate     = "migrate"
 	ctxCerts       = "certs"
+	ctxFiles       = "files" // FILES_LOCATION=/app/files, owned by the image's non-root user
+	registryHost   = "ghcr.io"
+	packagesScope  = "write:packages"
+	scopesMark     = "Token scopes:"
 	dockerfileName = "Dockerfile"
 	digestMark     = "@"
 	digestPrefix   = "sha256:"
@@ -57,6 +67,9 @@ type Image struct {
 // Reference is what a server pulls: the image at its digest.
 // Example: img.Reference() == "ghcr.io/acme/shop@sha256:…"
 func (i Image) Reference() string { return i.Name + digestMark + i.Digest }
+
+// ghTokenEnv are the variables a CI runner (or the person) sets instead of a gh session, in order.
+var ghTokenEnv = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 
 // AppDeps are the tools BuildImage runs. Tests replace them; nil uses the real ones.
 type AppDeps struct {
@@ -119,8 +132,10 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	}
 	defer os.RemoveAll(ctx)
 	app := filepath.Join(ctx, ctxAppDir)
-	if err := os.MkdirAll(filepath.Join(app, ctxCerts), 0o755); err != nil {
-		return Image{}, err
+	for _, d := range []string{ctxCerts, ctxFiles} {
+		if err := os.MkdirAll(filepath.Join(app, d), 0o755); err != nil {
+			return Image{}, err
+		}
 	}
 	if err := site(root, filepath.Join(app, appPublicDir), filepath.Base(repo)); err != nil {
 		return Image{}, err
@@ -143,10 +158,16 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	if _, err := run(ctx, nil, "docker", "build", "--platform", imagePlatform, "-t", ref, ctx); err != nil {
 		return Image{}, err
 	}
-	if _, err := run(ctx, nil, "docker", "push", ref); err != nil {
+	registry, err := registryLogin(run, root)
+	if err != nil {
 		return Image{}, err
 	}
-	pinned, err := run(ctx, nil, "docker", "inspect", "--format", inspectFormat, ref)
+	defer os.RemoveAll(registry)
+	dockerEnv := []string{"DOCKER_CONFIG=" + registry}
+	if _, err := run(ctx, dockerEnv, "docker", "push", ref); err != nil {
+		return Image{}, err
+	}
+	pinned, err := run(ctx, dockerEnv, "docker", "inspect", "--format", inspectFormat, ref)
 	if err != nil {
 		return Image{}, err
 	}
@@ -157,6 +178,42 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	img := Image{Name: name, Tag: tag, Digest: digest}
 	g.consoleOutput("✅ Image → " + img.Reference())
 	return img, nil
+}
+
+// registryLogin writes a temporary DOCKER_CONFIG that signs in to ghcr.io with the person's GitHub token, as
+// `docker login` would, and returns its folder; the caller removes it. The gh session is used as it is, never
+// replaced: GH_TOKEN/GITHUB_TOKEN when set, otherwise `gh auth token`.
+func registryLogin(run func(string, []string, string, ...string) (string, error), dir string) (string, error) {
+	token := ""
+	for _, k := range ghTokenEnv {
+		if token = os.Getenv(k); token != "" {
+			break
+		}
+	}
+	if token == "" {
+		out, err := run(dir, nil, "gh", "auth", "token")
+		if token = strings.TrimSpace(out); err != nil || token == "" {
+			return "", ErrNoGitHubSession
+		}
+		status, _ := run(dir, nil, "gh", "auth", "status", "-h", "github.com")
+		if strings.Contains(status, scopesMark) && !strings.Contains(status, packagesScope) {
+			return "", ErrNoPackagesScope
+		}
+	}
+	cfg, err := os.MkdirTemp("", "gorelease-docker-*")
+	if err != nil {
+		return "", err
+	}
+	auth := base64.StdEncoding.EncodeToString([]byte("x:" + token))
+	data, err := json.Marshal(map[string]any{"auths": map[string]any{registryHost: map[string]string{"auth": auth}}})
+	if err == nil {
+		err = os.WriteFile(filepath.Join(cfg, "config.json"), data, 0o600)
+	}
+	if err != nil {
+		os.RemoveAll(cfg)
+		return "", err
+	}
+	return cfg, nil
 }
 
 func (d AppDeps) run() func(string, []string, string, ...string) (string, error) {

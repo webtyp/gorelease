@@ -8,9 +8,9 @@ require (
 	webtyp.com/deploy v0.2.120
 	webtyp.com/ghaction v0.1.2
 	webtyp.com/git v0.0.12
-	webtyp.com/keyring v0.2.15
+	webtyp.com/keyring v0.2.16
 	webtyp.com/lang v0.1.25
-	webtyp.com/selfupdate v0.0.69
+	webtyp.com/selfupdate v0.0.70
 	webtyp.com/sitec v0.2.161
 	webtyp.com/update v0.0.17
 )
@@ -23,8 +23,8 @@ require (
 	golang.org/x/image v0.45.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/term v0.48.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
 	webtyp.com/artifacts v0.1.20 // indirect
 	webtyp.com/await v0.1.3 // indirect

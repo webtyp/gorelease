@@ -20,21 +20,19 @@ On every pushed `v*` tag it builds each `cmd/<name>` for `update.ReleaseTargets`
 ## Usage as CLI
 
 ```bash
-gorelease [tag]    # in a webtyp app only; elsewhere it refuses: binaries come from the release workflow
-gorelease image [tag]
+gorelease [tag]    # in a webtyp app only: the Release (image + signed manifest); elsewhere it refuses
+gorelease image [tag]  # only the image, no Release
 gorelease key      # prints publisher's public key
 gorelease version  # prints GORELEASE_VERSION
 ```
 
 ### Apps: `gorelease [tag]` and `gorelease image`
 
-In a self-hosted webtyp app (`config/deploy.go` with `Target: selfupdate.Server` and `CI: gorelease.Local`), running `gorelease [tag]` builds and pushes the image, generates `compose.yaml` with `selfupdate.ComposeFile`, signs `manifest.txt` (`Version`, `Image`, `Digest`, `ComposeDigest`) with the publisher's key in `webtyp/keyring`, and uploads `compose.yaml`, `manifest.txt` and `manifest.sig` to the app's own repository. See the [App Release Flow](docs/diagrams/APP_RELEASE_FLOW.md).
+In a self-hosted webtyp app (`config/deploy.go` with `Target: selfupdate.Server` and `CI: gorelease.Local`), running `gorelease [tag]` builds and pushes the image, generates `compose.yaml` with `selfupdate.ComposeFile`, signs `manifest.txt` (`Version`, `Image`, `Digest`, `ComposeDigest`) with the publisher's key, and uploads `compose.yaml`, `manifest.txt` and `manifest.sig` to the app's own repository. See the [App Release Flow](docs/diagrams/APP_RELEASE_FLOW.md).
 
-`gorelease image [tag]` builds a self-hosted webtyp app's container image (`linux/amd64`) and pushes it to `ghcr.io`, pinned by digest. Needs Docker and a one-time setup:
-```bash
-gh auth refresh -s write:packages
-gh auth token | docker login ghcr.io -u <user> --password-stdin
-```
+`gorelease image [tag]` builds a self-hosted webtyp app's container image (`linux/amd64`) and pushes it to `ghcr.io`, pinned by digest. It needs Docker and your `gh` session, used as it is (`GH_TOKEN`/`GITHUB_TOKEN` when set, otherwise `gh auth token`): gorelease signs in to `ghcr.io` with it through a temporary `DOCKER_CONFIG` it deletes when done, and never changes the `gh` session. Without `write:packages` it stops and names the one command to run once: `gh auth refresh -h github.com -s write:packages`.
+
+**The signing key** lives in your personal keyring (`keyring.PersonalService`), the same one `webtyp/app` DEPLOY reads: open it with `gorelease.OpenKeyStore(auto.Provider())`. A key left by an older gorelease in its own keyring is moved there, never recreated, because servers already trust its `update.pub`.
 
 It refuses to build if the working tree is dirty, the tag is not at HEAD, or tests fail. The resulting image holds:
 
@@ -44,6 +42,7 @@ It refuses to build if the working tree is dirty, the tag is not at HEAD, or tes
 | `/app/migrate` | `migrate/` (or `cmd/migrate/`), only if that folder exists |
 | `/app/web/public` | the site, built in release mode by `webtyp.com/sitec` |
 | `/app/certs` | an empty folder for the TLS certificate volume |
+| `/app/files` | an empty folder owned by the non-root user, for the `files` volume (`FILES_LOCATION`) |
 
 See the [Image Flow](docs/diagrams/IMAGE_FLOW.md).
 
@@ -54,10 +53,11 @@ See the [Image Flow](docs/diagrams/IMAGE_FLOW.md).
 `gorelease.NewCI(CIConfig)` implements `deploy.CI` to release from your local machine.
 
 ```go
+kr, err := gorelease.OpenKeyStore(auto.Provider())
 ci, err := gorelease.NewCI(gorelease.CIConfig{
     RootDir:  ".",
     KeyStore: kr,
-    GitHub:   gh,
+    GitHub:   &git.GitHub{}, // the gh session, as it is
 })
 ```
 

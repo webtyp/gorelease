@@ -1,9 +1,11 @@
 package gorelease_test
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"webtyp.com/gorelease"
@@ -23,6 +25,9 @@ type imageTestDeps struct {
 	inspectErr     error
 	requireMigrate bool
 	builtPkgs      []string
+	ghStatusOut    string
+	pushConfig     string // config.json seen by docker push
+	pushConfigDir  string
 }
 
 func (d *imageTestDeps) Run(dir string, env []string, name string, args ...string) (string, error) {
@@ -43,6 +48,11 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 		return "", d.testErr
 	case "gh repo":
 		return d.repoOut, d.repoErr
+	case "gh auth":
+		if args[1] == "token" {
+			return "gho_test\n", nil
+		}
+		return d.ghStatusOut, nil
 	case "go build":
 		for i := 0; i+1 < len(args); i++ {
 			if args[i] == "-o" {
@@ -58,8 +68,10 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 	case "docker build":
 		// docker build --platform linux/amd64 -t <ref> <ctx>
 		app := filepath.Join(args[5], "app")
-		if _, err := os.Stat(filepath.Join(app, "certs")); err != nil {
-			return "", err
+		for _, sub := range []string{"certs", "files"} {
+			if _, err := os.Stat(filepath.Join(app, sub)); err != nil {
+				return "", err
+			}
 		}
 		if _, err := os.Stat(filepath.Join(app, "web", "public", "index.html")); err != nil {
 			return "", err
@@ -72,6 +84,15 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 
 		return "", nil
 	case "docker push":
+		for _, e := range env {
+			if dir, ok := strings.CutPrefix(e, "DOCKER_CONFIG="); ok {
+				b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+				if err != nil {
+					return "", err
+				}
+				d.pushConfig, d.pushConfigDir = string(b), dir
+			}
+		}
 		return "", nil
 	case "docker inspect":
 		return d.inspectOut, d.inspectErr
@@ -301,5 +322,57 @@ func TestImage_BuildsMigrateFromCmd(t *testing.T) {
 	}
 	if len(deps.builtPkgs) < 2 || deps.builtPkgs[1] != "./cmd/migrate" {
 		t.Errorf("builtPkgs = %v, want ./cmd/migrate", deps.builtPkgs)
+	}
+}
+
+func TestImage_PushSignsInWithTheGhSession(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	dir := setupApp(t, true)
+	g, err := gorelease.New(fakeGit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.SetRootDir(dir)
+	deps := &imageTestDeps{
+		headOut:     "abc123\n",
+		tagOut:      "abc123\n",
+		repoOut:     "acme/shop\n",
+		ghStatusOut: "  - Token scopes: 'repo', 'write:packages'\n",
+		inspectOut:  "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
+	}
+	if _, err := g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site}); err != nil {
+		t.Fatal(err)
+	}
+	want := base64.StdEncoding.EncodeToString([]byte("x:gho_test"))
+	if !strings.Contains(deps.pushConfig, `"ghcr.io"`) || !strings.Contains(deps.pushConfig, want) {
+		t.Fatalf("docker push did not get the gh token for ghcr.io: %s", deps.pushConfig)
+	}
+	if _, err := os.Stat(deps.pushConfigDir); !os.IsNotExist(err) {
+		t.Fatalf("temporary DOCKER_CONFIG left on disk: %v", err)
+	}
+}
+
+func TestImage_NoPackagesScope(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	dir := setupApp(t, true)
+	g, err := gorelease.New(fakeGit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.SetRootDir(dir)
+	deps := &imageTestDeps{
+		headOut:     "abc123\n",
+		tagOut:      "abc123\n",
+		repoOut:     "acme/shop\n",
+		ghStatusOut: "  - Token scopes: 'delete_repo', 'read:org', 'repo'\n",
+	}
+	_, err = g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site})
+	if !errors.Is(err, gorelease.ErrNoPackagesScope) {
+		t.Fatalf("got %v, want ErrNoPackagesScope", err)
+	}
+	if !strings.Contains(err.Error(), "gh auth refresh -h github.com -s write:packages") {
+		t.Fatalf("error does not name the command: %v", err)
 	}
 }
