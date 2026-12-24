@@ -7,7 +7,7 @@ require (
 	webtyp.com/command v0.0.4
 	webtyp.com/deploy v0.2.124
 	webtyp.com/ghaction v0.1.2
-	webtyp.com/git v0.0.15
+	webtyp.com/git v0.0.16
 	webtyp.com/lang v0.1.27
 	webtyp.com/selfupdate v0.0.74
 	webtyp.com/server v0.2.177
