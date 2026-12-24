@@ -108,5 +108,5 @@ webtyp.com/time v0.6.10 h1:p7tkgX9Ea91XL/gw63b8stv9FAUU6kPPGCxJ69un2lw=
 webtyp.com/time v0.6.10/go.mod h1:6U7WH1tqgTQdS5for/ldKP5f7BikUuU0AQgpwEjLUK4=
 webtyp.com/tinygo v1.0.2 h1:nvC/fgr/ceAa/445BeNlfIwJS38nhOO2mY4q/6cF1k4=
 webtyp.com/tinygo v1.0.2/go.mod h1:gMPL6hF9RX1OQUeNBwCTFhfQeGsTWJuwDoyV+6Qye1c=
-webtyp.com/update v0.0.18 h1:0+QI/MwLWE9L+OqIZxBXNLZWAyMPaM7wZzmETc+eVwU=
-webtyp.com/update v0.0.18/go.mod h1:SVDWzTwlYV5J5FMP5Iz/kgFCZtLLcLd23NQtTIsRuQg=
+webtyp.com/update v0.0.19 h1:Ak5Km6DojPDgjdTvX/TkK9WyxbhPdk0Bw84ihjPFH9I=
+webtyp.com/update v0.0.19/go.mod h1:SVDWzTwlYV5J5FMP5Iz/kgFCZtLLcLd23NQtTIsRuQg=
