@@ -3,15 +3,15 @@ module webtyp.com/gorelease
 go 1.27.4
 
 require (
-	webtyp.com/appkitc v0.0.181
+	webtyp.com/appkitc v0.0.182
 	webtyp.com/command v0.0.4
 	webtyp.com/deploy v0.2.128
 	webtyp.com/ghaction v0.1.2
 	webtyp.com/git v0.0.16
 	webtyp.com/lang v0.1.30
 	webtyp.com/selfupdate v0.0.77
-	webtyp.com/server v0.2.180
-	webtyp.com/sitec v0.2.168
+	webtyp.com/server v0.2.181
+	webtyp.com/sitec v0.2.169
 	webtyp.com/update v0.0.20
 )
 
@@ -69,7 +69,7 @@ require (
 	webtyp.com/model v0.2.39 // indirect
 	webtyp.com/modfind v0.0.12 // indirect
 	webtyp.com/msgtype v0.1.2 // indirect
-	webtyp.com/pwa v0.2.76 // indirect
+	webtyp.com/pwa v0.2.77 // indirect
 	webtyp.com/router v0.5.31 // indirect
 	webtyp.com/securityevent v0.0.15 // indirect
 	webtyp.com/svg v0.3.56 // indirect
