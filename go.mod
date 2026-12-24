@@ -7,7 +7,7 @@ require (
 	webtyp.com/crypto v0.0.34
 	webtyp.com/deploy v0.2.124
 	webtyp.com/ghaction v0.1.2
-	webtyp.com/git v0.0.14
+	webtyp.com/git v0.0.15
 	webtyp.com/keyring v0.2.17
 	webtyp.com/lang v0.1.27
 	webtyp.com/selfupdate v0.0.71
