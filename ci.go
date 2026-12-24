@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"webtyp.com/deploy"
+	gitmod "webtyp.com/git"
 	"webtyp.com/keyring"
 	"webtyp.com/lang"
 )
@@ -146,7 +147,7 @@ func (c *CI) Release(p deploy.Plan) (deploy.Run, error) {
 	}
 
 	remote, _ := c.gitCmd(c.rootDir, "config", "--get", "remote.origin.url")
-	repo := parseRepoURL(remote)
+	repo, _ := gitmod.RepoOfGitHubURL(remote) // "" when origin is not on github.com: the Run carries no URL
 	url := ""
 	if repo != "" {
 		url = fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, tag)
@@ -171,16 +172,4 @@ func defaultGitCmd(dir string, args ...string) (string, error) {
 		return "", fmt.Errorf("%s: %w", strings.TrimSpace(stderr.String()), err)
 	}
 	return out.String(), nil
-}
-
-func parseRepoURL(raw string) string {
-	raw = strings.TrimSpace(raw)
-	raw = strings.TrimSuffix(raw, ".git")
-	if strings.HasPrefix(raw, "git@github.com:") {
-		return strings.TrimPrefix(raw, "git@github.com:")
-	}
-	if strings.HasPrefix(raw, "https://github.com/") {
-		return strings.TrimPrefix(raw, "https://github.com/")
-	}
-	return ""
 }
