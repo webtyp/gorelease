@@ -5,13 +5,13 @@ go 1.27.4
 require (
 	webtyp.com/appkitc v0.0.180
 	webtyp.com/command v0.0.4
-	webtyp.com/deploy v0.2.126
+	webtyp.com/deploy v0.2.127
 	webtyp.com/ghaction v0.1.2
 	webtyp.com/git v0.0.16
 	webtyp.com/lang v0.1.29
 	webtyp.com/selfupdate v0.0.77
 	webtyp.com/server v0.2.179
-	webtyp.com/sitec v0.2.166
+	webtyp.com/sitec v0.2.167
 	webtyp.com/update v0.0.20
 )
 
