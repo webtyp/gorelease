@@ -3,7 +3,7 @@ module webtyp.com/gorelease
 go 1.27.4
 
 require (
-	webtyp.com/appkitc v0.0.183
+	webtyp.com/appkitc v0.0.184
 	webtyp.com/command v0.0.4
 	webtyp.com/deploy v0.2.128
 	webtyp.com/ghaction v0.1.2
