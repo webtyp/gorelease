@@ -9,7 +9,7 @@ require (
 	webtyp.com/ghaction v0.1.2
 	webtyp.com/git v0.0.16
 	webtyp.com/lang v0.1.29
-	webtyp.com/selfupdate v0.0.74
+	webtyp.com/selfupdate v0.0.77
 	webtyp.com/server v0.2.179
 	webtyp.com/sitec v0.2.165
 	webtyp.com/update v0.0.20
