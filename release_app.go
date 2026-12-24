@@ -1,91 +1,52 @@
 package gorelease
 
 import (
-	"crypto/x509"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"webtyp.com/crypto/asym"
 	"webtyp.com/deploy"
-	"webtyp.com/keyring"
+	"webtyp.com/ghaction"
 	"webtyp.com/selfupdate"
 	"webtyp.com/update"
 )
 
-// Local is the CI identity for an app published from the developer's machine with gorelease.
-// Example (config/deploy.go): return deploy.Plan{Name: "shop", Domain: "app.example.com", Target: selfupdate.Server, CI: gorelease.Local}
-const Local deploy.CIID = "webtyp.com/gorelease.Local"
+// Actions is the CI of a self-hosted app (D41): the app repository's .github/workflows/release.yml
+// (AppReleaseWorkflow) builds the image, writes compose.yaml and the manifest, signs them keyless and creates the
+// Release on every pushed v* tag. No key exists on the developer's machine; the server's supervisor accepts only what
+// that workflow signed for that tag.
+// Example (config/deploy.go): return deploy.Plan{Name: "shop", Domain: "app.example.com", Target: selfupdate.Server, CI: gorelease.Actions}
+const Actions deploy.CIID = "webtyp.com/gorelease.Actions"
 
-// SigningKey is the entry in the gorelease keyring that holds the publisher's P-256 private key (base64 SEC 1 DER).
-const SigningKey = "signing_key"
+// CommandApp is the gorelease subcommand AppReleaseWorkflow runs: gorelease app <tag> <dir>.
+const CommandApp = "app"
 
-var (
-	// ErrNotSelfHost: config/deploy.go does not target selfupdate.Server.
-	ErrNotSelfHost = errors.New("gorelease: config/deploy.go Target must be selfupdate.Server")
-	// ErrNoKeyStore: signing a release requires a KeyStore.
-	ErrNoKeyStore = errors.New("gorelease: a key store is required to sign the manifest")
-)
+// cliPackage runs at the gorelease version the app's go.mod pins: the release build is reproducible from the tag.
+const cliPackage = "webtyp.com/gorelease/cmd/gorelease"
 
-// KeyStore holds the publisher's private signing key and webtyp's token to push images; *keyring.Keyring satisfies it.
-type KeyStore interface {
-	Get(key string) (string, error)
-	Set(key, value string) error
-	Delete(key string) error
+// ErrNotSelfHost: config/deploy.go does not target selfupdate.Server.
+var ErrNotSelfHost = errors.New("gorelease: config/deploy.go Target must be selfupdate.Server")
+
+// AppReleaseWorkflow is the release workflow of a self-hosted webtyp app, to be written at
+// .github/workflows/update.ReleaseWorkflowFile (the Actions CI writes it): the same recipe as every binary release,
+// whose build step is BuildAppRelease. The image is pushed with the workflow's own token (packages: write).
+func AppReleaseWorkflow() ghaction.Workflow {
+	build := []ghaction.WorkflowStep{{
+		Name: "Build and push the app image, write its manifest", Shell: "bash",
+		Env: []ghaction.KeyValue{{Key: "GITHUB_TOKEN", Value: registryTokenValue}},
+		Run: fmt.Sprintf(`set -euo pipefail
+go run %s %s "${GITHUB_REF_NAME}" %s`, cliPackage, CommandApp, releaseDistDir),
+	}}
+	return releaseRecipe{packages: true, build: build}.workflow()
 }
 
-// EnsureSigningKey loads the publisher's P-256 key pair from store, creating and saving it on first use.
-// Example: pub, priv, err := gorelease.EnsureSigningKey(kr)
-func EnsureSigningKey(store KeyStore) (publicKey, privateKey []byte, err error) {
-	if store == nil {
-		return nil, nil, ErrNoKeyStore
-	}
-	val, err := store.Get(SigningKey)
-	if errors.Is(err, keyring.ErrNotFound) {
-		pub, priv, genErr := asym.GenerateKeyPair()
-		if genErr != nil {
-			return nil, nil, genErr
-		}
-		if setErr := store.Set(SigningKey, base64.StdEncoding.EncodeToString(priv)); setErr != nil {
-			return nil, nil, setErr
-		}
-		return pub, priv, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	priv, err := base64.StdEncoding.DecodeString(strings.TrimSpace(val))
-	if err != nil {
-		return nil, nil, err
-	}
-	ecPriv, err := x509.ParseECPrivateKey(priv)
-	if err != nil {
-		return nil, nil, err
-	}
-	pub, err := x509.MarshalPKIXPublicKey(&ecPriv.PublicKey)
-	if err != nil {
-		return nil, nil, err
-	}
-	return pub, priv, nil
-}
-
-// PublicKeyText returns the base64-encoded PKIX public key to paste into /opt/<app>/update.pub.
-// Example: text, err := gorelease.PublicKeyText(kr)
-func PublicKeyText(store KeyStore) (string, error) {
-	pub, _, err := EnsureSigningKey(store)
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(pub), nil
-}
-
-// ReleaseApp builds and pushes the app image, writes compose.yaml, signs the manifest and uploads
-// the Release to the app's own repository.
-// Example: err := g.ReleaseApp("v1.2.0", gh, kr, gorelease.AppDeps{})
-func (g *Gorelease) ReleaseApp(tag string, gh GitHubClient, store KeyStore, deps AppDeps) error {
+// BuildAppRelease is the build step of AppReleaseWorkflow: it builds and pushes the app image for tag (BuildImage)
+// and writes compose.yaml and manifest.txt into outDir. The workflow then lists them in checksums.txt and signs it
+// keyless; the manifest carries the image digest and the compose digest, so that one signature covers all three.
+// Example: err := g.BuildAppRelease("v1.2.0", "dist", gorelease.AppDeps{})
+func (g *Gorelease) BuildAppRelease(tag, outDir string, deps AppDeps) error {
 	plan, err := deploy.Scan(g.rootDir)
 	if err != nil {
 		return err
@@ -93,65 +54,35 @@ func (g *Gorelease) ReleaseApp(tag string, gh GitHubClient, store KeyStore, deps
 	if plan.Target != selfupdate.Server {
 		return ErrNotSelfHost
 	}
-	pub, priv, err := EnsureSigningKey(store)
-	if err != nil {
-		return err
-	}
-	if deps.Token == nil {
-		deps.Token = func() (string, error) { return RegistryToken(store, g.log) }
-	}
 	img, err := g.BuildImage(tag, deps)
 	if err != nil {
 		return err
 	}
-	repo := strings.TrimPrefix(img.Name, imageRegistry)
 	compose, err := selfupdate.ComposeFile(selfupdate.App{
 		Name:   plan.Name,
 		Domain: plan.Domain,
-		Repo:   repo,
+		Repo:   strings.TrimPrefix(img.Name, imageRegistry),
 	})
 	if err != nil {
 		return err
 	}
-	m := update.Manifest{
+	manifest, err := update.EncodeManifest(update.Manifest{
 		Version:       img.Tag,
 		Image:         img.Name,
 		Digest:        img.Digest,
 		ComposeDigest: update.Digest(compose),
-	}
-	manifestText, sig, err := update.SignManifest(m, priv)
+	})
 	if err != nil {
 		return err
 	}
-
-	tmpDir, err := os.MkdirTemp("", "gorelease-app-*")
-	if err != nil {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmpDir)
-
-	files := []struct {
-		name string
-		data []byte
-	}{
-		{update.ComposeAsset, compose},
-		{update.ManifestAsset, manifestText},
-		{update.SignatureAsset, sig},
-	}
-	var assets []string
-	for _, f := range files {
-		p := filepath.Join(tmpDir, f.name)
-		if err := os.WriteFile(p, f.data, 0o600); err != nil {
+	for name, data := range map[string][]byte{update.ComposeAsset: compose, update.ManifestAsset: manifest} {
+		if err := os.WriteFile(filepath.Join(outDir, name), data, 0o644); err != nil {
 			return err
 		}
-		assets = append(assets, p)
 	}
-
-	url, err := gh.CreateRelease(img.Tag, assets, "")
-	if err != nil {
-		return fmt.Errorf("failed to create GitHub release: %w", err)
-	}
-	g.consoleOutput("🔑 update.pub → " + base64.StdEncoding.EncodeToString(pub))
-	g.consoleOutput("✅ Release → " + url)
+	g.consoleOutput("✅ Release files → " + outDir)
 	return nil
 }

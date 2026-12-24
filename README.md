@@ -20,21 +20,17 @@ On every pushed `v*` tag it builds each `cmd/<name>` for `update.ReleaseTargets`
 ## Usage as CLI
 
 ```bash
-gorelease [tag]    # in a webtyp app only: the Release (image + signed manifest); elsewhere it refuses
-gorelease image [tag]  # only the image, no Release
-gorelease key      # prints publisher's public key
-gorelease version  # prints GORELEASE_VERSION
+gorelease app <tag> <dir>  # inside an app's release workflow only: image + compose.yaml + manifest.txt into <dir>
+gorelease version          # prints GORELEASE_VERSION
 ```
 
-### Apps: `gorelease [tag]` and `gorelease image`
+### Apps: released by their own workflow (D41)
 
-In a self-hosted webtyp app (`config/deploy.go` with `Target: selfupdate.Server` and `CI: gorelease.Local`), running `gorelease [tag]` builds and pushes the image, generates `compose.yaml` with `selfupdate.ComposeFile`, signs `manifest.txt` (`Version`, `Image`, `Digest`, `ComposeDigest`) with the publisher's key, and uploads `compose.yaml`, `manifest.txt` and `manifest.sig` to the app's own repository. See the [App Release Flow](docs/diagrams/APP_RELEASE_FLOW.md).
+A self-hosted webtyp app declares `CI: gorelease.Actions` in `config/deploy.go` (with `Target: selfupdate.Server`). Its `.github/workflows/release.yml` is `gorelease.AppReleaseWorkflow()`, written by the DEPLOY tab (`NewCI(...).Provision`) and published by `gopush`. On every pushed `v*` tag GitHub runs it: `go run webtyp.com/gorelease/cmd/gorelease app <tag> dist` (the gorelease version the app's `go.mod` pins) builds and pushes the image with the workflow's own `GITHUB_TOKEN`, then writes `compose.yaml` (`selfupdate.ComposeFile`) and `manifest.txt` (`Version`, `Image`, `Digest`, `ComposeDigest`). The same recipe as every binary release then lists them in `checksums.txt`, signs it keyless with Sigstore and creates the Release once.
 
-`gorelease image [tag]` builds a self-hosted webtyp app's container image (`linux/amd64`) and pushes it to `ghcr.io`, pinned by digest. It needs Docker. It signs in to `ghcr.io` through a temporary `DOCKER_CONFIG` it deletes when done, with `GH_TOKEN`/`GITHUB_TOKEN` in CI and otherwise with webtyp's own `write:packages` token in your personal keyring (`gorelease.RegistryToken`). The first time there is none, it opens GitHub's device page in your browser and shows the code: you press «Authorize» once (GitHub requires the account owner's approval). Your `gh` session is never read for it nor changed. In `webtyp` DEPLOY this is the automatic item «GitHub permission to publish images».
+No key exists on any developer machine: the server's supervisor accepts only what that workflow signed for that tag (`update.ReleaseOf(<owner/repo>)`), so a stolen laptop cannot publish a version. See the [App Release Flow](docs/diagrams/APP_RELEASE_FLOW.md).
 
-**The signing key** lives in your personal keyring (`keyring.PersonalService`), the same one `webtyp/app` DEPLOY reads: open it with `gorelease.OpenKeyStore(auto.Provider())`. A key left by an older gorelease in its own keyring is moved there, never recreated, because servers already trust its `update.pub`.
-
-It refuses to build if the working tree is dirty, the tag is not at HEAD, or tests fail. The resulting image holds:
+The build first generates the app's mains (`web/server/main.go`, `web/browser/main.go`, not committed) with the pinned `appkitc` and never touches `go.mod`. It refuses a dirty tree (a committed generated file such as `config/backend/migrations.go` that the pinned `appkitc` writes differently) and a tag that is not at HEAD. It does not run `gotest`: `gopush` ran it before pushing the tag, and only administrators create version tags. The resulting image holds:
 
 | Path in the image | Built from |
 |---|---|
@@ -46,19 +42,12 @@ It refuses to build if the working tree is dirty, the tag is not at HEAD, or tes
 
 See the [Image Flow](docs/diagrams/IMAGE_FLOW.md).
 
-`gorelease key` prints the base64 public key for `/opt/<app>/update.pub`.
-
 ## Programmatic Usage
 
-`gorelease.NewCI(CIConfig)` implements `deploy.CI` to release from your local machine.
+`gorelease.NewCI(CIConfig)` implements `deploy.CI` for `gorelease.Actions`: `Check` reports a missing or unpublished release workflow and a missing tag on HEAD, `Provision` writes the workflow, `Release` names the run the tag started and `Status` follows it (`gh run list`).
 
 ```go
-kr, err := gorelease.OpenKeyStore(auto.Provider())
-ci, err := gorelease.NewCI(gorelease.CIConfig{
-    RootDir:  ".",
-    KeyStore: kr,
-    GitHub:   &git.GitHub{}, // the gh session, as it is
-})
+ci, err := gorelease.NewCI(gorelease.CIConfig{RootDir: "."})
 ```
 
 ## Documentation

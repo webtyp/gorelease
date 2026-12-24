@@ -1,117 +1,105 @@
 package gorelease_test
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"webtyp.com/deploy"
 	"webtyp.com/gorelease"
-	"webtyp.com/keyring"
+	"webtyp.com/update"
 )
 
-type mapKeyStore map[string]string
+// fakeCmds answers git and gh by "name firstArg"; committed is what HEAD holds at the release workflow's path.
+type fakeCmds struct {
+	tag, committed, runs string
+}
 
-func (m mapKeyStore) Get(key string) (string, error) {
-	v, ok := m[key]
-	if !ok {
-		return "", keyring.ErrNotFound
+func (f fakeCmds) run(dir, name string, args ...string) (string, error) {
+	switch name + " " + args[0] {
+	case "git tag":
+		return f.tag, nil
+	case "git show":
+		return f.committed, nil
+	case "git config":
+		return "git@github.com:acme/shop.git\n", nil
+	case "gh run":
+		return f.runs, nil
 	}
-	return v, nil
-}
-
-func (m mapKeyStore) Set(key, value string) error {
-	m[key] = value
-	return nil
-}
-
-func (m mapKeyStore) Delete(key string) error {
-	delete(m, key)
-	return nil
+	return "", nil
 }
 
 func TestCI_Validation(t *testing.T) {
-	store := make(mapKeyStore)
-	_, err := gorelease.NewCI(gorelease.CIConfig{RootDir: "", KeyStore: store})
-	if err == nil {
+	if _, err := gorelease.NewCI(gorelease.CIConfig{}); err == nil {
 		t.Fatal("expected error on empty RootDir")
-	}
-
-	_, err = gorelease.NewCI(gorelease.CIConfig{RootDir: ".", KeyStore: nil})
-	if err == nil {
-		t.Fatal("expected error on nil KeyStore")
 	}
 }
 
-func TestCI_Check_KeyAndGit(t *testing.T) {
-	t.Setenv("GH_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
-	store := make(mapKeyStore)
-	ci, err := gorelease.NewCI(gorelease.CIConfig{
-		RootDir:  ".",
-		KeyStore: store,
-		GitCmd: func(dir string, args ...string) (string, error) {
-			if len(args) > 0 && args[0] == "status" {
-				return " M file.go\n", nil
-			}
-			if len(args) > 0 && args[0] == "tag" {
-				return "", nil
-			}
-			return "", nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
+// D41: the app needs no key and no image permission on the developer's machine, only its release workflow:
+// Provision writes it, gopush publishes it, and a tag on HEAD starts it on GitHub.
+func TestCI_CheckProvisionsTheReleaseWorkflow(t *testing.T) {
+	root := t.TempDir()
+	ci, _ := gorelease.NewCI(gorelease.CIConfig{RootDir: root, Run: fakeCmds{}.run})
 	missing, err := ci.Check(deploy.Plan{}, deploy.Job{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Expected: key and GitHub permission to publish images (FixAutomatic), dirty tree and no tag (FixManual)
-	if len(missing) != 4 {
-		t.Fatalf("expected 4 missing items, got %d: %+v", len(missing), missing)
+	if len(missing) != 2 || missing[0].Item != "Release workflow" || missing[0].Fix != deploy.FixAutomatic || missing[1].Item != "Git tag on HEAD" {
+		t.Fatalf("want the workflow (automatic) and the tag (manual), got %+v", missing)
 	}
-	if missing[1].Item != "GitHub permission to publish images" || missing[1].Fix != deploy.FixAutomatic {
-		t.Fatalf("the permission to push images must be an automatic fix (D38), got %+v", missing[1])
-	}
-
-	// In CI the runner's token is the permission; Provision then only creates the signing key.
-	t.Setenv("GH_TOKEN", "ci-token")
-	// Run Provision: creates signing key
 	if err := ci.Provision(deploy.Plan{}, deploy.Job{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := store[gorelease.SigningKey]; !ok {
-		t.Fatal("signing key was not provisioned in store")
+	written, err := os.ReadFile(filepath.Join(root, ".github", "workflows", update.ReleaseWorkflowFile))
+	if err != nil || string(written) != string(gorelease.AppReleaseWorkflow().Render()) {
+		t.Fatalf("release workflow not written: %v", err)
 	}
 
-	// Clean git status & valid tag
-	ciClean, _ := gorelease.NewCI(gorelease.CIConfig{
-		RootDir:  ".",
-		KeyStore: store,
-		GitCmd: func(dir string, args ...string) (string, error) {
-			if len(args) > 0 && args[0] == "status" {
-				return "", nil
-			}
-			if len(args) > 0 && args[0] == "tag" {
-				return "v1.0.0\n", nil
-			}
-			return "", nil
-		},
-	})
-	missing, err = ciClean.Check(deploy.Plan{}, deploy.Job{})
-	if err != nil {
-		t.Fatal(err)
+	missing, _ = ci.Check(deploy.Plan{}, deploy.Job{})
+	if len(missing) != 2 || missing[0].Item != "Release workflow not published" || missing[0].Fix != deploy.FixManual {
+		t.Fatalf("written but not committed must ask for gopush, got %+v", missing)
 	}
-	if len(missing) != 0 {
-		t.Fatalf("expected 0 missing items on clean tree with key and tag, got %+v", missing)
+
+	published, _ := gorelease.NewCI(gorelease.CIConfig{RootDir: root, Run: fakeCmds{tag: "v1.0.0\n", committed: string(written)}.run})
+	if missing, _ = published.Check(deploy.Plan{}, deploy.Job{}); len(missing) != 0 {
+		t.Fatalf("want nothing missing, got %+v", missing)
+	}
+	run, err := published.Release(deploy.Plan{})
+	if err != nil || run.ID != "v1.0.0" || run.URL != "https://github.com/acme/shop/releases/tag/v1.0.0" {
+		t.Fatalf("got %+v %v", run, err)
 	}
 }
 
-func TestCI_Status(t *testing.T) {
-	store := make(mapKeyStore)
-	ci, _ := gorelease.NewCI(gorelease.CIConfig{RootDir: ".", KeyStore: store})
-	st, err := ci.Status(deploy.Run{ID: "v1.0.0"})
-	if err != nil || st != deploy.RunSucceeded {
-		t.Fatalf("expected RunSucceeded, got %v, err: %v", st, err)
+func TestCI_StatusFollowsTheTagRun(t *testing.T) {
+	cases := map[string]deploy.RunState{
+		`[]`: deploy.RunQueued,
+		`[{"status":"in_progress","conclusion":""}]`:      deploy.RunInProgress,
+		`[{"status":"completed","conclusion":"success"}]`: deploy.RunSucceeded,
+		`[{"status":"completed","conclusion":"failure"}]`: deploy.RunFailed,
+	}
+	for runs, want := range cases {
+		ci, _ := gorelease.NewCI(gorelease.CIConfig{RootDir: ".", Run: fakeCmds{runs: runs}.run})
+		if got, err := ci.Status(deploy.Run{ID: "v1.0.0"}); err != nil || got != want {
+			t.Errorf("%s: got %v %v, want %v", runs, got, err, want)
+		}
+	}
+}
+
+// The app's release workflow builds with the gorelease its go.mod pins, pushes with its own token and signs keyless
+// with the same recipe as every binary.
+func TestAppReleaseWorkflow_BuildsInsideTheSignedRecipe(t *testing.T) {
+	y := string(gorelease.AppReleaseWorkflow().Render())
+	for _, want := range []string{
+		`go run webtyp.com/gorelease/cmd/gorelease app "${GITHUB_REF_NAME}" dist`,
+		"GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'",
+		"packages: write",
+		"id-token: write",
+		"cosign sign-blob --yes --new-bundle-format --bundle dist/" + update.ChecksumsBundleAsset,
+		`gh release create "${GITHUB_REF_NAME}" dist/*`,
+	} {
+		if !strings.Contains(y, want) {
+			t.Errorf("app release workflow lacks %q:\n%s", want, y)
+		}
 	}
 }

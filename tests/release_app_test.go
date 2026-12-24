@@ -1,7 +1,8 @@
 package gorelease_test
 
 import (
-	"encoding/base64"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,65 +10,9 @@ import (
 
 	"webtyp.com/deploy"
 	"webtyp.com/gorelease"
-	"webtyp.com/keyring"
 	"webtyp.com/selfupdate"
 	"webtyp.com/update"
 )
-
-type memKeyStore struct {
-	data map[string]string
-}
-
-func newMemKeyStore() *memKeyStore {
-	return &memKeyStore{data: make(map[string]string)}
-}
-
-func (m *memKeyStore) Get(key string) (string, error) {
-	v, ok := m.data[key]
-	if !ok {
-		return "", keyring.ErrNotFound
-	}
-	return v, nil
-}
-
-func (m *memKeyStore) Set(key, value string) error {
-	m.data[key] = value
-	return nil
-}
-
-func (m *memKeyStore) Delete(key string) error {
-	delete(m.data, key)
-	return nil
-}
-
-type captureGH struct {
-	tag        string
-	targetRepo string
-	assets     map[string][]byte
-	url        string
-	err        error
-}
-
-func (c *captureGH) RepoInfo(repoRef string) (string, string, string, error) {
-	return "acme", "shop", "PRIVATE", nil
-}
-
-func (c *captureGH) CreateRelease(tag string, assets []string, targetRepo string) (string, error) {
-	if c.err != nil {
-		return "", c.err
-	}
-	c.tag = tag
-	c.targetRepo = targetRepo
-	c.assets = make(map[string][]byte, len(assets))
-	for _, p := range assets {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return "", err
-		}
-		c.assets[filepath.Base(p)] = b
-	}
-	return c.url, nil
-}
 
 const validDeployGo = `//go:build deploy
 
@@ -84,7 +29,7 @@ func Deploy() deploy.Plan {
 		Name:   "acme-shop",
 		Domain: "app.example.com",
 		Target: selfupdate.Server,
-		CI:     gorelease.Local,
+		CI:     gorelease.Actions,
 	}
 }
 `
@@ -104,58 +49,25 @@ func setupAppWithDeploy(t *testing.T, deploySrc string) string {
 	return dir
 }
 
-func TestLocal_ID(t *testing.T) {
-	if string(gorelease.Local) != "webtyp.com/gorelease.Local" {
-		t.Fatalf("got %q, want webtyp.com/gorelease.Local", gorelease.Local)
+func TestActions_ID(t *testing.T) {
+	if gorelease.Actions != "webtyp.com/gorelease.Actions" {
+		t.Fatalf("got %q", gorelease.Actions)
 	}
 }
 
-func TestEnsureSigningKey_CreatesAndReuses(t *testing.T) {
-	store := newMemKeyStore()
-	pub1, priv1, err := gorelease.EnsureSigningKey(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pub1) == 0 || len(priv1) == 0 {
-		t.Fatal("expected non-empty key pair")
-	}
-	pub2, priv2, err := gorelease.EnsureSigningKey(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(pub1) != string(pub2) || string(priv1) != string(priv2) {
-		t.Fatal("expected EnsureSigningKey to reuse the stored key")
-	}
-	text, err := gorelease.PublicKeyText(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text != base64.StdEncoding.EncodeToString(pub1) {
-		t.Fatalf("PublicKeyText = %q, want %q", text, base64.StdEncoding.EncodeToString(pub1))
-	}
-}
-
-func TestEnsureSigningKey_NilStore(t *testing.T) {
-	_, _, err := gorelease.EnsureSigningKey(nil)
-	if !errors.Is(err, gorelease.ErrNoKeyStore) {
-		t.Fatalf("got %v, want ErrNoKeyStore", err)
-	}
-}
-
-func TestReleaseApp_NoDeployFile(t *testing.T) {
+func TestBuildAppRelease_NoDeployFile(t *testing.T) {
 	dir := setupAppWithDeploy(t, "")
 	g, err := gorelease.New(fakeGit{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.SetRootDir(dir)
-	err = g.ReleaseApp("v1.2.0", &captureGH{}, newMemKeyStore(), gorelease.AppDeps{})
-	if !errors.Is(err, deploy.ErrNoPlan) {
+	if err := g.BuildAppRelease("v1.2.0", t.TempDir(), gorelease.AppDeps{}); !errors.Is(err, deploy.ErrNoPlan) {
 		t.Fatalf("got %v, want deploy.ErrNoPlan", err)
 	}
 }
 
-func TestReleaseApp_WrongTarget(t *testing.T) {
+func TestBuildAppRelease_WrongTarget(t *testing.T) {
 	bad := `//go:build deploy
 
 package config
@@ -171,7 +83,7 @@ func Deploy() deploy.Plan {
 		Name:   "acme-shop",
 		Domain: "app.example.com",
 		Target: goflare.Worker,
-		CI:     gorelease.Local,
+		CI:     gorelease.Actions,
 	}
 }
 `
@@ -181,77 +93,58 @@ func Deploy() deploy.Plan {
 		t.Fatal(err)
 	}
 	g.SetRootDir(dir)
-	err = g.ReleaseApp("v1.2.0", &captureGH{}, newMemKeyStore(), gorelease.AppDeps{})
-	if !errors.Is(err, gorelease.ErrNotSelfHost) {
+	if err := g.BuildAppRelease("v1.2.0", t.TempDir(), gorelease.AppDeps{}); !errors.Is(err, gorelease.ErrNotSelfHost) {
 		t.Fatalf("got %v, want ErrNotSelfHost", err)
 	}
 }
 
-func TestReleaseApp_NilKeyStore(t *testing.T) {
+// D41: the workflow's build step leaves compose.yaml and manifest.txt for the checksums the workflow signs; a server
+// accepts the manifest only through those checksums, and the manifest's compose digest covers compose.yaml.
+func TestBuildAppRelease_WritesTheFilesTheSignatureCovers(t *testing.T) {
 	dir := setupAppWithDeploy(t, validDeployGo)
 	g, err := gorelease.New(fakeGit{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.SetRootDir(dir)
-	err = g.ReleaseApp("v1.2.0", &captureGH{}, nil, gorelease.AppDeps{})
-	if !errors.Is(err, gorelease.ErrNoKeyStore) {
-		t.Fatalf("got %v, want ErrNoKeyStore", err)
-	}
-}
-
-func TestReleaseApp_PublishesSignedRelease(t *testing.T) {
-	dir := setupAppWithDeploy(t, validDeployGo)
-	g, err := gorelease.New(fakeGit{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.SetRootDir(dir)
-	var out []string
-	g.SetConsoleOutput(func(s string) { out = append(out, s) })
-
-	store := newMemKeyStore()
-	gh := &captureGH{url: "https://github.com/acme/shop/releases/tag/v1.2.0"}
+	g.SetConsoleOutput(func(string) {})
 	deps := &imageTestDeps{
 		headOut:    "abc123\n",
 		tagOut:     "abc123\n",
 		repoOut:    "acme/Shop\n",
 		inspectOut: "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
 	}
-
-	if err := g.ReleaseApp("v1.2.0", gh, store, gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token}); err != nil {
+	out := t.TempDir()
+	if err := g.BuildAppRelease("v1.2.0", out, deps.appDeps(t)); err != nil {
 		t.Fatal(err)
 	}
-	if gh.tag != "v1.2.0" {
-		t.Fatalf("tag = %q, want v1.2.0", gh.tag)
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
-	if gh.targetRepo != "" {
-		t.Fatalf("targetRepo = %q, want empty (same private repo)", gh.targetRepo)
-	}
-
-	pub, _, err := gorelease.EnsureSigningKey(store)
+	manifest, compose := read(update.ManifestAsset), read(update.ComposeAsset)
+	sum := sha256.Sum256(manifest)
+	m, err := update.ManifestOfChecksums(manifest, []byte(hex.EncodeToString(sum[:])+"  "+update.ManifestAsset+"\n"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	m, err := update.VerifyManifest(gh.assets[update.ManifestAsset], gh.assets[update.SignatureAsset], pub)
-	if err != nil {
-		t.Fatalf("VerifyManifest failed: %v", err)
 	}
 	if m.Version != "v1.2.0" || m.Image != "ghcr.io/acme/shop" {
 		t.Fatalf("unexpected manifest: %+v", m)
 	}
-	if err := m.CheckCompose(gh.assets[update.ComposeAsset]); err != nil {
-		t.Fatalf("CheckCompose failed: %v", err)
+	if err := m.CheckCompose(compose); err != nil {
+		t.Fatal(err)
 	}
-	wantCompose, err := selfupdate.ComposeFile(selfupdate.App{
-		Name:   "acme-shop",
-		Domain: "app.example.com",
-		Repo:   "acme/shop",
-	})
+	want, err := selfupdate.ComposeFile(selfupdate.App{Name: "acme-shop", Domain: "app.example.com", Repo: "acme/shop"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(gh.assets[update.ComposeAsset]) != string(wantCompose) {
-		t.Fatalf("compose.yaml mismatch")
+	if string(compose) != string(want) {
+		t.Fatal("compose.yaml mismatch")
+	}
+	if _, err := os.Stat(filepath.Join(out, update.SignatureAsset)); !os.IsNotExist(err) {
+		t.Fatal("nothing is signed on the build machine: no manifest.sig")
 	}
 }

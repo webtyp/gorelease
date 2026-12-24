@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"webtyp.com/appkitc"
+	gitmod "webtyp.com/git"
+	"webtyp.com/server"
 	"webtyp.com/sitec"
 )
 
@@ -18,10 +21,12 @@ var (
 	ErrNotApp       = errors.New("gorelease: not a webtyp app (no web/server/main.go)")
 	ErrDirtyTree    = errors.New("gorelease: the working tree has uncommitted changes; commit or stash them first")
 	ErrTagNotAtHead = errors.New("gorelease: the tag does not point at the current commit")
-	ErrTestsFailed  = errors.New("gorelease: gotest failed; nothing was published")
 	ErrNoDigest     = errors.New("gorelease: the registry did not report the image digest")
-	// ErrNoRegistryToken: BuildImage has no token to push with (no AppDeps.Token, no GH_TOKEN/GITHUB_TOKEN).
-	ErrNoRegistryToken = errors.New("gorelease: no token to push the image to ghcr.io")
+	// ErrNoRegistryToken: BuildImage has no GITHUB_TOKEN/GH_TOKEN to push with: it runs in the app's release workflow
+	// (AppReleaseWorkflow), never on a developer machine.
+	ErrNoRegistryToken = errors.New("gorelease: no GITHUB_TOKEN to push the image to ghcr.io (the app's release workflow builds it)")
+	// ErrNoOrigin: the app's origin remote is not a github.com repository, so the image has no ghcr.io name.
+	ErrNoOrigin = errors.New("gorelease: the app's origin remote is not a github.com repository")
 )
 
 const (
@@ -42,8 +47,10 @@ const (
 	inspectFormat  = "{{index .RepoDigests 0}}"
 )
 
-// dockerfile is the whole image: the built tree on a minimal non-root base.
+// dockerfile is the whole image: the built tree on a minimal non-root base. The source label (%s = owner/repo) links
+// the ghcr.io package to the app repository, whose release workflow then pushes it with its own token.
 const dockerfile = `FROM gcr.io/distroless/static-debian12:nonroot
+LABEL org.opencontainers.image.source=https://github.com/%s
 WORKDIR /app
 COPY --chown=65532:65532 app/ /app/
 ENTRYPOINT ["/app/server"]
@@ -71,8 +78,8 @@ var ghTokenEnv = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 type AppDeps struct {
 	Run  func(dir string, env []string, name string, args ...string) (string, error)
 	Site func(rootDir, outDir, appName string) error
-	// Token is what docker push signs in to ghcr.io with (RegistryToken); nil = GH_TOKEN/GITHUB_TOKEN only (CI).
-	Token func() (string, error)
+	// Generate writes the app's generated mains from a clean checkout; nil = appkitc.GenerateMainForRelease.
+	Generate func(rootDir string) error
 }
 
 // IsApp reports whether dir is a webtyp app (it has web/server/main.go).
@@ -83,11 +90,18 @@ func IsApp(dir string) bool {
 }
 
 // BuildImage builds the app's image for tag (latest tag when empty) and pushes it.
-// It refuses a dirty tree, a tag that is not HEAD, and failing tests.
+// It generates the app's mains first, then refuses a dirty tree (a committed generated file that the pinned
+// appkitc would write differently) and a tag that is not HEAD.
 // Example: img, err := g.BuildImage("v1.2.0", gorelease.AppDeps{})
 func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	run, site := deps.run(), deps.site()
 	root := g.rootDir
+	if server.HasApp(root) {
+		// web/server/main.go and web/browser/main.go are not committed: generate them from the pinned appkitc (C10)
+		if err := deps.generate()(root); err != nil {
+			return Image{}, err
+		}
+	}
 	if !IsApp(root) {
 		return Image{}, ErrNotApp
 	}
@@ -114,14 +128,16 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	if strings.TrimSpace(head) != strings.TrimSpace(tagged) {
 		return Image{}, ErrTagNotAtHead
 	}
-	if _, err := run(root, nil, "gotest"); err != nil {
-		return Image{}, fmt.Errorf("%w: %v", ErrTestsFailed, err)
-	}
-	repo, err := run(root, nil, "gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+	// No gotest here: the tag exists because gopush ran gotest before pushing it, and only administrators create tags (D42).
+	origin, err := run(root, nil, "git", "config", "--get", "remote.origin.url")
 	if err != nil {
 		return Image{}, err
 	}
-	repo = strings.ToLower(strings.TrimSpace(repo))
+	repo, err := gitmod.RepoOfGitHubURL(origin)
+	if err != nil {
+		return Image{}, ErrNoOrigin
+	}
+	repo = strings.ToLower(repo)
 	name := imageRegistry + repo
 
 	ctx, err := os.MkdirTemp("", "gorelease-image-*")
@@ -149,14 +165,14 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 			break
 		}
 	}
-	if err := os.WriteFile(filepath.Join(ctx, dockerfileName), []byte(dockerfile), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ctx, dockerfileName), fmt.Appendf(nil, dockerfile, repo), 0o644); err != nil {
 		return Image{}, err
 	}
 	ref := name + ":" + tag
 	if _, err := run(ctx, nil, "docker", "build", "--platform", imagePlatform, "-t", ref, ctx); err != nil {
 		return Image{}, err
 	}
-	registry, err := registryLogin(deps.Token)
+	registry, err := registryLogin()
 	if err != nil {
 		return Image{}, err
 	}
@@ -178,17 +194,12 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	return img, nil
 }
 
-// registryLogin writes a temporary DOCKER_CONFIG that signs in to ghcr.io, as `docker login` would, and returns
-// its folder; the caller removes it. The token is GH_TOKEN/GITHUB_TOKEN when set (CI), otherwise token().
-func registryLogin(token func() (string, error)) (string, error) {
-	tok, err := ciToken(), error(nil)
+// registryLogin writes a temporary DOCKER_CONFIG that signs in to ghcr.io with the workflow's token, as `docker login`
+// would, and returns its folder; the caller removes it.
+func registryLogin() (string, error) {
+	tok := ciToken()
 	if tok == "" {
-		if token == nil {
-			return "", ErrNoRegistryToken
-		}
-		if tok, err = token(); err != nil {
-			return "", err
-		}
+		return "", ErrNoRegistryToken
 	}
 	cfg, err := os.MkdirTemp("", "gorelease-docker-*")
 	if err != nil {
@@ -221,6 +232,16 @@ func (d AppDeps) run() func(string, []string, string, ...string) (string, error)
 		return d.Run
 	}
 	return runCommand
+}
+
+func (d AppDeps) generate() func(string) error {
+	if d.Generate != nil {
+		return d.Generate
+	}
+	return func(rootDir string) error {
+		_, err := appkitc.GenerateMainForRelease(rootDir, server.ReadModulePath(rootDir), server.MainConfig{})
+		return err
+	}
 }
 
 func (d AppDeps) site() func(string, string, string) error {

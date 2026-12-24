@@ -31,7 +31,40 @@ type BinaryRelease struct {
 
 // Workflow is the release workflow of r, to be written at .github/workflows/update.ReleaseWorkflowFile.
 func (r BinaryRelease) Workflow() ghaction.Workflow {
-	useReleaseToken := r.PrivateModules || r.PublishTo != ""
+	build := []ghaction.WorkflowStep{{Name: "Build the release binaries", Shell: "bash", Run: r.buildRun()}}
+	if r.Image != "" {
+		build = append(build, ghaction.WorkflowStep{
+			Name: "Build and push the image", Shell: "bash",
+			Env: []ghaction.KeyValue{{Key: "REGISTRY_TOKEN", Value: registryTokenValue}},
+			Run: r.imageRun(),
+		})
+	}
+	var after []ghaction.WorkflowStep
+	if r.MovesActionTag != "" {
+		after = append(after, ghaction.WorkflowStep{Name: "Move the " + r.MovesActionTag + " action tag", Shell: "bash", Run: `set -euo pipefail
+git tag -f ` + r.MovesActionTag + ` "${GITHUB_SHA}"
+git push origin -f ` + r.MovesActionTag})
+	}
+	return releaseRecipe{privateModules: r.PrivateModules, publishTo: r.PublishTo, packages: r.Image != "", build: build, after: after}.workflow()
+}
+
+// registryTokenValue is the workflow's own token: with packages: write it pushes to the repository's ghcr.io package.
+const registryTokenValue = "${{ secrets.GITHUB_TOKEN }}"
+
+// releaseRecipe is what every webtyp release workflow shares (BinaryRelease, AppRelease): on each pushed v* tag,
+// check out, authenticate private modules, set up Go, run build (which fills dist/), write update.ChecksumsAsset over
+// dist/, sign it keyless (update.ChecksumsBundleAsset names this repository, update.ReleaseWorkflowFile and the tag)
+// and create the release once, whole; then after.
+type releaseRecipe struct {
+	privateModules bool
+	publishTo      string
+	packages       bool // build pushes an image to ghcr.io
+	build          []ghaction.WorkflowStep
+	after          []ghaction.WorkflowStep
+}
+
+func (r releaseRecipe) workflow() ghaction.Workflow {
+	useReleaseToken := r.privateModules || r.publishTo != ""
 	token := "${{ secrets.GITHUB_TOKEN }}"
 	contents := "write"
 	if useReleaseToken {
@@ -41,7 +74,7 @@ func (r BinaryRelease) Workflow() ghaction.Workflow {
 
 	steps := []ghaction.WorkflowStep{ghaction.CheckoutWithTags()}
 	var env []ghaction.KeyValue
-	if r.PrivateModules {
+	if r.privateModules {
 		env = []ghaction.KeyValue{{Key: "GOPRIVATE", Value: "webtyp.com"}}
 		steps = append(steps, ghaction.WorkflowStep{
 			Name: "Authenticate git for private modules", Shell: "bash",
@@ -50,17 +83,8 @@ func (r BinaryRelease) Workflow() ghaction.Workflow {
 git config --global url."https://x-access-token:${` + ReleaseTokenSecret + `}@github.com/".insteadOf "https://github.com/"`,
 		})
 	}
-	steps = append(steps,
-		ghaction.SetupGoStep(),
-		ghaction.WorkflowStep{Name: "Build the release binaries", Shell: "bash", Run: r.buildRun()},
-	)
-	if r.Image != "" {
-		steps = append(steps, ghaction.WorkflowStep{
-			Name: "Build and push the image", Shell: "bash",
-			Env: []ghaction.KeyValue{{Key: "REGISTRY_TOKEN", Value: "${{ secrets.GITHUB_TOKEN }}"}},
-			Run: r.imageRun(),
-		})
-	}
+	steps = append(steps, ghaction.SetupGoStep())
+	steps = append(steps, r.build...)
 	steps = append(steps,
 		ghaction.WorkflowStep{Name: "Write the checksums", Shell: "bash", Run: fmt.Sprintf(`set -euo pipefail
 (cd %s && sha256sum * > %s)
@@ -68,16 +92,12 @@ ls -l %s`, releaseDistDir, update.ChecksumsAsset, releaseDistDir)},
 		ghaction.WorkflowStep{Name: "Install cosign", Uses: update.CosignInstallerAction},
 		ghaction.WorkflowStep{Name: "Sign the checksums (keyless)", Shell: "bash", Run: fmt.Sprintf(`set -euo pipefail
 cosign sign-blob --yes --new-bundle-format --bundle %s/%s %s/%s`, releaseDistDir, update.ChecksumsBundleAsset, releaseDistDir, update.ChecksumsAsset)},
-		ghaction.WorkflowStep{Name: "Publish the release", Shell: "bash", Env: []ghaction.KeyValue{{Key: "GH_TOKEN", Value: token}}, Run: r.publishRun()},
+		ghaction.WorkflowStep{Name: "Publish the release", Shell: "bash", Env: []ghaction.KeyValue{{Key: "GH_TOKEN", Value: token}}, Run: publishRun(r.publishTo)},
 	)
-	if r.MovesActionTag != "" {
-		steps = append(steps, ghaction.WorkflowStep{Name: "Move the " + r.MovesActionTag + " action tag", Shell: "bash", Run: `set -euo pipefail
-git tag -f ` + r.MovesActionTag + ` "${GITHUB_SHA}"
-git push origin -f ` + r.MovesActionTag})
-	}
+	steps = append(steps, r.after...)
 
 	permissions := map[string]string{"contents": contents, "id-token": "write"}
-	if r.Image != "" {
+	if r.packages {
 		permissions["packages"] = "write"
 	}
 	return ghaction.Workflow{
@@ -122,10 +142,10 @@ func (r BinaryRelease) buildRun() string {
 
 // publishRun creates the release once with every asset. Public webtyp repositories have immutable releases: a rerun
 // for a tag that already has one fails instead of replacing its files.
-func (r BinaryRelease) publishRun() string {
+func publishRun(publishTo string) string {
 	repo := ""
-	if r.PublishTo != "" {
-		repo = " --repo " + r.PublishTo
+	if publishTo != "" {
+		repo = " --repo " + publishTo
 	}
 	return `set -euo pipefail
 gh release create "${GITHUB_REF_NAME}" ` + releaseDistDir + `/* --title "${GITHUB_REF_NAME}" --notes "${GITHUB_REF_NAME}"` + repo

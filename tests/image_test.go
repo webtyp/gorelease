@@ -18,7 +18,6 @@ type imageTestDeps struct {
 	headErr        error
 	tagOut         string
 	tagErr         error
-	testErr        error
 	repoOut        string
 	repoErr        error
 	inspectOut     string
@@ -43,10 +42,8 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 		return d.headOut, d.headErr
 	case "git rev-list":
 		return d.tagOut, d.tagErr
-	case "gotest ":
-		return "", d.testErr
-	case "gh repo":
-		return d.repoOut, d.repoErr
+	case "git config":
+		return "https://github.com/" + d.repoOut, d.repoErr
 	case "go build":
 		for i := 0; i+1 < len(args); i++ {
 			if args[i] == "-o" {
@@ -62,6 +59,10 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 	case "docker build":
 		// docker build --platform linux/amd64 -t <ref> <ctx>
 		app := filepath.Join(args[5], "app")
+		// the package is linked to the app repository, so its release workflow pushes with its own token
+		if df, err := os.ReadFile(filepath.Join(args[5], "Dockerfile")); err != nil || !strings.Contains(string(df), "LABEL org.opencontainers.image.source=https://github.com/acme/shop\n") {
+			return "", errors.New("Dockerfile lacks the source label: " + string(df))
+		}
 		for _, sub := range []string{"certs", "files"} {
 			if _, err := os.Stat(filepath.Join(app, sub)); err != nil {
 				return "", err
@@ -95,8 +96,12 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 	}
 }
 
-// Token stands for webtyp's write:packages token (RegistryToken) at the edge.
-func (d *imageTestDeps) Token() (string, error) { return "gho_test", nil }
+// appDeps is the release workflow's environment: its own token to push, the app's mains already generated.
+func (d *imageTestDeps) appDeps(t *testing.T) gorelease.AppDeps {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "gho_test")
+	return gorelease.AppDeps{Run: d.Run, Site: d.Site, Generate: func(string) error { return nil }}
+}
 
 func (d *imageTestDeps) Site(rootDir, outDir, appName string) error {
 	if err := os.MkdirAll(outDir, 0755); err != nil {
@@ -105,7 +110,8 @@ func (d *imageTestDeps) Site(rootDir, outDir, appName string) error {
 	return os.WriteFile(filepath.Join(outDir, "index.html"), []byte("hi"), 0644)
 }
 
-type fakeGit struct { tag string }
+type fakeGit struct{ tag string }
+
 func (g fakeGit) GetLatestTag() (string, error) { return g.tag, nil }
 
 func setupAppWithMigrateDir(t *testing.T, migrateRelDir string) string {
@@ -141,7 +147,9 @@ func setupApp(t *testing.T, withMigrate bool) string {
 func TestImage_NotApp(t *testing.T) {
 	dir := t.TempDir() // no web/server/main.go
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
 	_, err = g.BuildImage("v1.2.0", gorelease.AppDeps{})
 	if !errors.Is(err, gorelease.ErrNotApp) {
@@ -152,10 +160,12 @@ func TestImage_NotApp(t *testing.T) {
 func TestImage_DirtyTree(t *testing.T) {
 	dir := setupApp(t, true)
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
 	deps := &imageTestDeps{statusOut: " M x.go\n"}
-	_, err = g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token})
+	_, err = g.BuildImage("v1.2.0", deps.appDeps(t))
 	if !errors.Is(err, gorelease.ErrDirtyTree) {
 		t.Errorf("got %v, want %v", err, gorelease.ErrDirtyTree)
 	}
@@ -164,41 +174,58 @@ func TestImage_DirtyTree(t *testing.T) {
 func TestImage_TagNotAtHead(t *testing.T) {
 	dir := setupApp(t, true)
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
 	deps := &imageTestDeps{headOut: "abc123\n", tagOut: "def456\n"}
-	_, err = g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token})
+	_, err = g.BuildImage("v1.2.0", deps.appDeps(t))
 	if !errors.Is(err, gorelease.ErrTagNotAtHead) {
 		t.Errorf("got %v, want %v", err, gorelease.ErrTagNotAtHead)
 	}
 }
 
-func TestImage_TestsFail(t *testing.T) {
-	dir := setupApp(t, true)
+// C10: a clean checkout has no web/server/main.go (it is not committed); the build generates the app's mains with
+// the pinned appkitc before anything else, so the image never carries an old generated main.
+func TestImage_GeneratesTheMainsOfACleanCheckout(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "config"), 0o755)
+	os.WriteFile(filepath.Join(dir, "config", "app.go"), []byte("package config\n\nvar App = 1\n"), 0o644)
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
-	deps := &imageTestDeps{headOut: "abc123\n", tagOut: "abc123\n", testErr: errors.New("boom")}
-	_, err = g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token})
-	if !errors.Is(err, gorelease.ErrTestsFailed) {
-		t.Errorf("got %v, want ErrTestsFailed", err)
+	deps := &imageTestDeps{headOut: "abc123\n", tagOut: "abc123\n", repoOut: "acme/shop\n",
+		inspectOut: "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n"}
+	appDeps := deps.appDeps(t)
+	generated := false
+	appDeps.Generate = func(root string) error {
+		generated = true
+		os.MkdirAll(filepath.Join(root, "web", "server"), 0o755)
+		return os.WriteFile(filepath.Join(root, "web", "server", "main.go"), []byte("package main"), 0o644)
+	}
+	if _, err := g.BuildImage("v1.2.0", appDeps); err != nil || !generated {
+		t.Fatalf("generated=%v err=%v", generated, err)
 	}
 }
 
 func TestImage_Builds(t *testing.T) {
 	dir := setupApp(t, true)
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
 
 	deps := &imageTestDeps{
-		headOut: "abc123\n",
-		tagOut: "abc123\n",
-		repoOut: "acme/Shop\n",
+		headOut:    "abc123\n",
+		tagOut:     "abc123\n",
+		repoOut:    "acme/Shop\n",
 		inspectOut: "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
 	}
 
-	img, err := g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token})
+	img, err := g.BuildImage("v1.2.0", deps.appDeps(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,9 +234,15 @@ func TestImage_Builds(t *testing.T) {
 	wantTag := "v1.2.0"
 	wantDigest := "sha256:1234567890123456789012345678901234567890123456789012345678901234"
 
-	if img.Name != wantName { t.Errorf("Name = %q, want %q", img.Name, wantName) }
-	if img.Tag != wantTag { t.Errorf("Tag = %q, want %q", img.Tag, wantTag) }
-	if img.Digest != wantDigest { t.Errorf("Digest = %q, want %q", img.Digest, wantDigest) }
+	if img.Name != wantName {
+		t.Errorf("Name = %q, want %q", img.Name, wantName)
+	}
+	if img.Tag != wantTag {
+		t.Errorf("Tag = %q, want %q", img.Tag, wantTag)
+	}
+	if img.Digest != wantDigest {
+		t.Errorf("Digest = %q, want %q", img.Digest, wantDigest)
+	}
 
 	wantRef := "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234"
 	if img.Reference() != wantRef {
@@ -220,37 +253,43 @@ func TestImage_Builds(t *testing.T) {
 func TestImage_NoMigrate(t *testing.T) {
 	dir := setupApp(t, false)
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
-	g.SetRootDir(dir)
-
-	deps := &imageTestDeps{
-		headOut: "abc123\n",
-		tagOut: "abc123\n",
-		repoOut: "acme/Shop\n",
-		inspectOut: "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
-	}
-
-	img, err := g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if img.Name == "" { t.Error("expected non-empty image") }
+	g.SetRootDir(dir)
+
+	deps := &imageTestDeps{
+		headOut:    "abc123\n",
+		tagOut:     "abc123\n",
+		repoOut:    "acme/Shop\n",
+		inspectOut: "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
+	}
+
+	img, err := g.BuildImage("v1.2.0", deps.appDeps(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Name == "" {
+		t.Error("expected non-empty image")
+	}
 }
 
 func TestImage_NoDigest(t *testing.T) {
 	dir := setupApp(t, true)
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
 
 	deps := &imageTestDeps{
-		headOut: "abc123\n",
-		tagOut: "abc123\n",
-		repoOut: "acme/Shop\n",
+		headOut:    "abc123\n",
+		tagOut:     "abc123\n",
+		repoOut:    "acme/Shop\n",
 		inspectOut: "ghcr.io/acme/shop:v1.2.0\n",
 	}
 
-	_, err = g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token})
+	_, err = g.BuildImage("v1.2.0", deps.appDeps(t))
 	if !errors.Is(err, gorelease.ErrNoDigest) {
 		t.Errorf("got %v, want %v", err, gorelease.ErrNoDigest)
 	}
@@ -259,17 +298,19 @@ func TestImage_NoDigest(t *testing.T) {
 func TestImage_LatestTag(t *testing.T) {
 	dir := setupApp(t, true)
 	g, err := gorelease.New(fakeGit{tag: "v1.2.0"})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
 
 	deps := &imageTestDeps{
-		headOut: "abc123\n",
-		tagOut: "abc123\n",
-		repoOut: "acme/Shop\n",
+		headOut:    "abc123\n",
+		tagOut:     "abc123\n",
+		repoOut:    "acme/Shop\n",
 		inspectOut: "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
 	}
 
-	img, err := g.BuildImage("", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token})
+	img, err := g.BuildImage("", deps.appDeps(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +322,9 @@ func TestImage_LatestTag(t *testing.T) {
 func TestImage_BuildsMigrateFromRoot(t *testing.T) {
 	dir := setupAppWithMigrateDir(t, "migrate")
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
 
 	deps := &imageTestDeps{
@@ -292,7 +335,7 @@ func TestImage_BuildsMigrateFromRoot(t *testing.T) {
 		requireMigrate: true,
 	}
 
-	if _, err := g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token}); err != nil {
+	if _, err := g.BuildImage("v1.2.0", deps.appDeps(t)); err != nil {
 		t.Fatal(err)
 	}
 	if len(deps.builtPkgs) < 2 || deps.builtPkgs[1] != "./migrate" {
@@ -303,7 +346,9 @@ func TestImage_BuildsMigrateFromRoot(t *testing.T) {
 func TestImage_BuildsMigrateFromCmd(t *testing.T) {
 	dir := setupAppWithMigrateDir(t, filepath.Join("cmd", "migrate"))
 	g, err := gorelease.New(fakeGit{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.SetRootDir(dir)
 
 	deps := &imageTestDeps{
@@ -314,7 +359,7 @@ func TestImage_BuildsMigrateFromCmd(t *testing.T) {
 		requireMigrate: true,
 	}
 
-	if _, err := g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token}); err != nil {
+	if _, err := g.BuildImage("v1.2.0", deps.appDeps(t)); err != nil {
 		t.Fatal(err)
 	}
 	if len(deps.builtPkgs) < 2 || deps.builtPkgs[1] != "./cmd/migrate" {
@@ -322,9 +367,7 @@ func TestImage_BuildsMigrateFromCmd(t *testing.T) {
 	}
 }
 
-func TestImage_PushSignsInWithTheRegistryToken(t *testing.T) {
-	t.Setenv("GH_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+func TestImage_PushSignsInWithTheWorkflowToken(t *testing.T) {
 	dir := setupApp(t, true)
 	g, err := gorelease.New(fakeGit{})
 	if err != nil {
@@ -337,7 +380,7 @@ func TestImage_PushSignsInWithTheRegistryToken(t *testing.T) {
 		repoOut:    "acme/shop\n",
 		inspectOut: "ghcr.io/acme/shop@sha256:1234567890123456789012345678901234567890123456789012345678901234\n",
 	}
-	if _, err := g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Token: deps.Token}); err != nil {
+	if _, err := g.BuildImage("v1.2.0", deps.appDeps(t)); err != nil {
 		t.Fatal(err)
 	}
 	want := base64.StdEncoding.EncodeToString([]byte("x:gho_test"))
@@ -359,7 +402,7 @@ func TestImage_NoRegistryToken(t *testing.T) {
 	}
 	g.SetRootDir(dir)
 	deps := &imageTestDeps{headOut: "abc123\n", tagOut: "abc123\n", repoOut: "acme/shop\n"}
-	_, err = g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site})
+	_, err = g.BuildImage("v1.2.0", gorelease.AppDeps{Run: deps.Run, Site: deps.Site, Generate: func(string) error { return nil }})
 	if !errors.Is(err, gorelease.ErrNoRegistryToken) {
 		t.Fatalf("got %v, want ErrNoRegistryToken", err)
 	}

@@ -3,10 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
-	gitmod "webtyp.com/git"
 
+	gitmod "webtyp.com/git"
 	"webtyp.com/gorelease"
-	keyring "webtyp.com/keyring/auto"
 )
 
 // Version is set by the release workflow (-X main.Version=<tag>).
@@ -17,118 +16,46 @@ func main() {
 		gorelease.Version = Version
 	}
 	usage := func() {
-		fmt.Fprintf(os.Stderr, `gorelease - publish a webtyp app's signed image release
+		fmt.Fprintf(os.Stderr, `gorelease - build a webtyp app's release inside its release workflow
 
 Usage:
-    gorelease [tag]
-    gorelease image [tag]
-    gorelease key
+    gorelease %s <tag> <dir>
     gorelease version
 
 Commands:
-    [tag]      In a webtyp app: build the image, sign the manifest and compose.yaml, create the Release in the same repository.
-    image [tag] — build the app's container image (linux/amd64), push it to ghcr.io and print it pinned by digest. Needs Docker; the first time it opens GitHub in the browser for your one-click approval.
-    key        Print the publisher's public key (update.pub) in base64 and exit
-    version    Print GORELEASE_VERSION and exit
+    %s <tag> <dir>  In a webtyp app, on GitHub Actions (.github/workflows/release.yml from gorelease.AppReleaseWorkflow):
+                   build and push the image with GITHUB_TOKEN, write compose.yaml and manifest.txt into <dir>.
+                   The workflow signs them keyless; nothing is ever signed on a developer machine.
+    version        Print GORELEASE_VERSION and exit
 
-Binaries are never released from this machine: each repository's .github/workflows/release.yml
-(generated from gorelease.BinaryRelease) builds, signs keyless and publishes them on every pushed tag.
-`)
+Binaries are released the same way: each repository's .github/workflows/release.yml (gorelease.BinaryRelease)
+builds, signs keyless and publishes them on every pushed tag.
+`, gorelease.CommandApp, gorelease.CommandApp)
 	}
 
-	// Handle version subcommand before ParseReleaseArgs
-	if len(os.Args) > 1 && os.Args[1] == "version" {
+	switch {
+	case len(os.Args) == 2 && os.Args[1] == "version":
 		fmt.Printf("GORELEASE_VERSION=%s\n", gorelease.Version)
-		os.Exit(0)
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "key" {
-		kr, err := gorelease.OpenKeyStore(keyring.Provider())
-		if err != nil {
+	case len(os.Args) == 4 && os.Args[1] == gorelease.CommandApp:
+		if err := buildApp(os.Args[2], os.Args[3]); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
-		pub, err := gorelease.PublicKeyText(kr)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
-		fmt.Println(pub)
-		os.Exit(0)
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "image" {
-		git, err := gitmod.NewGit()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
-		g, err := gorelease.New(git)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
-
-		var tag string
-		if len(os.Args) > 2 {
-			tag = os.Args[2]
-		}
-
-		kr, err := gorelease.OpenKeyStore(keyring.Provider())
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
-		logErr := func(a ...any) { fmt.Fprintln(os.Stderr, a...) }
-		img, err := g.BuildImage(tag, gorelease.AppDeps{Token: func() (string, error) { return gorelease.RegistryToken(kr, logErr) }})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		fmt.Println(img.Reference())
-		os.Exit(0)
-	}
-
-	tag, isHelp := gorelease.ParseReleaseArgs(os.Args)
-
-	if isHelp {
+	default:
 		usage()
-		os.Exit(0)
+		os.Exit(2)
 	}
+}
 
+func buildApp(tag, dir string) error {
 	git, err := gitmod.NewGit()
 	if err != nil {
-		fmt.Println("Error:", err)
-		os.Exit(1)
+		return err
 	}
-
-	log := func(args ...any) { fmt.Println(args...) }
-
-	// The gh session (or GH_TOKEN in CI) is used as it is: gorelease never signs in on its own.
-	gh := &gitmod.GitHub{}
-	gh.SetLog(log)
-
-	goHandler, err := gorelease.New(git)
+	g, err := gorelease.New(git)
 	if err != nil {
-		fmt.Println("Error:", err)
-		os.Exit(1)
+		return err
 	}
-
-	goHandler.SetLog(log)
-	goHandler.SetConsoleOutput(func(s string) { fmt.Println(s) })
-
-	if gorelease.IsApp(".") {
-		kr, err := gorelease.OpenKeyStore(keyring.Provider())
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
-		if err := goHandler.ReleaseApp(tag, gh, kr, gorelease.AppDeps{}); err != nil {
-			fmt.Println("Release failed:", err)
-			os.Exit(1)
-		}
-	} else {
-		fmt.Println("Release failed:", gorelease.ErrBinaryReleaseIsCI)
-		os.Exit(1)
-	}
+	g.SetLog(func(args ...any) { fmt.Println(args...) })
+	return g.BuildAppRelease(tag, dir, gorelease.AppDeps{})
 }

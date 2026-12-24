@@ -6,28 +6,24 @@
 | [TestBinaryRelease_ImagePinnedInsideTheSignature](../tests/binary_release_test.go) | BinaryRelease Image Pinned Inside The Signature |
 | [TestBinaryRelease_MovesActionTag](../tests/binary_release_test.go) | BinaryRelease Moves Action Tag |
 | [TestBinaryRelease_PrivateSourcePublishesElsewhere](../tests/binary_release_test.go) | BinaryRelease Private Source Publishes Elsewhere |
-| [TestCI_Check_KeyAndGit](../tests/ci_test.go) | CI Check Key And Git |
-| [TestCI_Status](../tests/ci_test.go) | CI Status |
+| [TestAppReleaseWorkflow_BuildsInsideTheSignedRecipe](../tests/ci_test.go) | The app's release workflow builds with the pinned gorelease and signs keyless like every binary (D41) |
+| [TestActions_ID](../tests/release_app_test.go) | `gorelease.Actions` is the CI id an app declares |
+| [TestBuildAppRelease_NoDeployFile](../tests/release_app_test.go) | No `config/deploy.go` → `deploy.ErrNoPlan` |
+| [TestBuildAppRelease_WrongTarget](../tests/release_app_test.go) | A target other than `selfupdate.Server` → `ErrNotSelfHost` |
+| [TestBuildAppRelease_WritesTheFilesTheSignatureCovers](../tests/release_app_test.go) | `compose.yaml` and `manifest.txt` land in dist for the signed checksums; nothing is signed locally |
+| [TestCI_CheckProvisionsTheReleaseWorkflow](../tests/ci_test.go) | Check asks for the release workflow (automatic), then for gopush to publish it, then for a tag |
+| [TestCI_StatusFollowsTheTagRun](../tests/ci_test.go) | Status follows the release workflow's run for the tag |
 | [TestCI_Validation](../tests/ci_test.go) | CI Validation |
 | [TestImage_Builds](../tests/image_test.go) | Image Builds |
 | [TestImage_BuildsMigrateFromCmd](../tests/image_test.go) | Image Builds Migrate From Cmd |
 | [TestImage_BuildsMigrateFromRoot](../tests/image_test.go) | Image Builds Migrate From Root |
 | [TestImage_DirtyTree](../tests/image_test.go) | Image Dirty Tree |
+| [TestImage_GeneratesTheMainsOfACleanCheckout](../tests/image_test.go) | A clean checkout's mains are generated with the pinned appkitc before the build (C10) |
+| [TestImage_PushSignsInWithTheWorkflowToken](../tests/image_test.go) | docker push signs in to ghcr.io with the workflow's GITHUB_TOKEN through a temporary DOCKER_CONFIG |
 | [TestImage_NoRegistryToken](../tests/image_test.go) | Image No Registry Token |
-| [TestImage_PushSignsInWithTheRegistryToken](../tests/image_test.go) | Image Push Signs In With The Registry Token |
 | [TestImage_LatestTag](../tests/image_test.go) | Image Latest Tag |
 | [TestImage_NoDigest](../tests/image_test.go) | Image No Digest |
 | [TestImage_NoMigrate](../tests/image_test.go) | Image No Migrate |
 | [TestImage_NotApp](../tests/image_test.go) | Image Not App |
 | [TestImage_TagNotAtHead](../tests/image_test.go) | Image Tag Not At Head |
-| [TestImage_TestsFail](../tests/image_test.go) | Image Tests Fail |
-| [TestKeyStore_KeepsThePersonalKey](../tests/keystore_test.go) | KeyStore Keeps The Personal Key |
-| [TestKeyStore_MovesTheLegacyKey](../tests/keystore_test.go) | KeyStore Moves The Legacy Key |
-| [TestEnsureSigningKey_CreatesAndReuses](../tests/release_app_test.go) | EnsureSigningKey Creates And Reuses |
-| [TestEnsureSigningKey_NilStore](../tests/release_app_test.go) | EnsureSigningKey Nil Store |
-| [TestLocal_ID](../tests/release_app_test.go) | Local ID |
-| [TestReleaseApp_NilKeyStore](../tests/release_app_test.go) | ReleaseApp Nil Key Store |
-| [TestReleaseApp_NoDeployFile](../tests/release_app_test.go) | ReleaseApp No Deploy File |
-| [TestReleaseApp_PublishesSignedRelease](../tests/release_app_test.go) | ReleaseApp Publishes Signed Release |
-| [TestReleaseApp_WrongTarget](../tests/release_app_test.go) | ReleaseApp Wrong Target |
 | [TestWorkflowsAreInSync](../tests/workflow_sync_test.go) | Workflows Are In Sync |
