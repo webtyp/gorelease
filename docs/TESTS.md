@@ -20,6 +20,7 @@
 | [TestImage_DirtyTree](../tests/image_test.go) | Image Dirty Tree |
 | [TestImage_GeneratesTheMainsOfACleanCheckout](../tests/image_test.go) | A clean checkout's mains are generated with the pinned appkitc before the build (C10) |
 | [TestImage_PushSignsInWithTheWorkflowToken](../tests/image_test.go) | docker push signs in to ghcr.io with the workflow's GITHUB_TOKEN through a temporary DOCKER_CONFIG |
+| [TestImage_PushRefusedSaysWhereToGiveThePermission](../tests/image_test.go) | A 403 on push names the missing permission and links the page that gives it; another failure is left as it is |
 | [TestImage_NoRegistryToken](../tests/image_test.go) | Image No Registry Token |
 | [TestImage_LatestTag](../tests/image_test.go) | Image Latest Tag |
 | [TestImage_NoDigest](../tests/image_test.go) | Image No Digest |

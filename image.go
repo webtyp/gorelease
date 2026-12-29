@@ -22,6 +22,8 @@ var (
 	ErrDirtyTree    = errors.New("gorelease: the working tree has uncommitted changes; commit or stash them first")
 	ErrTagNotAtHead = errors.New("gorelease: the tag does not point at the current commit")
 	ErrNoDigest     = errors.New("gorelease: the registry did not report the image digest")
+	// ErrPackageNotWritable: ghcr.io answered 403 to the push; the error says where the owner gives the permission.
+	ErrPackageNotWritable = errors.New("gorelease: the repository may not write its image package")
 	// ErrNoRegistryToken: BuildImage has no GITHUB_TOKEN/GH_TOKEN to push with: it runs in the app's release workflow
 	// (AppReleaseWorkflow), never on a developer machine.
 	ErrNoRegistryToken = errors.New("gorelease: no GITHUB_TOKEN to push the image to ghcr.io (the app's release workflow builds it)")
@@ -179,6 +181,9 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	defer os.RemoveAll(registry)
 	dockerEnv := []string{"DOCKER_CONFIG=" + registry}
 	if _, err := run(ctx, dockerEnv, "docker", "push", ref); err != nil {
+		if strings.Contains(err.Error(), "403 Forbidden") {
+			return Image{}, packageNotWritable(repo, err)
+		}
 		return Image{}, err
 	}
 	pinned, err := run(ctx, dockerEnv, "docker", "inspect", "--format", inspectFormat, ref)
@@ -192,6 +197,15 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	img := Image{Name: name, Tag: tag, Digest: digest}
 	g.consoleOutput("✅ Image → " + img.Reference())
 	return img, nil
+}
+
+// packageNotWritable says how the owner lets repo's workflow push its image. GitHub refuses it when the package was
+// first pushed from elsewhere (a laptop), and only its settings page gives the permission: there is no API for it.
+// https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility
+func packageNotWritable(repo string, cause error) error {
+	owner, pkg, _ := strings.Cut(repo, "/")
+	return fmt.Errorf("%w: open https://github.com/orgs/%s/packages/container/%s/settings → Manage Actions access → Add Repository → %s, role Write; then run this workflow again: %w",
+		ErrPackageNotWritable, owner, pkg, repo, cause)
 }
 
 // registryLogin writes a temporary DOCKER_CONFIG that signs in to ghcr.io with the workflow's token, as `docker login`

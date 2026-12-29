@@ -25,6 +25,7 @@ type imageTestDeps struct {
 	requireMigrate bool
 	builtPkgs      []string
 	pushConfig     string // config.json seen by docker push
+	pushErr        error  // what docker push answers
 	pushConfigDir  string
 }
 
@@ -88,7 +89,7 @@ func (d *imageTestDeps) Run(dir string, env []string, name string, args ...strin
 				d.pushConfig, d.pushConfigDir = string(b), dir
 			}
 		}
-		return "", nil
+		return "", d.pushErr
 	case "docker inspect":
 		return d.inspectOut, d.inspectErr
 	default:
@@ -389,6 +390,33 @@ func TestImage_PushSignsInWithTheWorkflowToken(t *testing.T) {
 	}
 	if _, err := os.Stat(deps.pushConfigDir); !os.IsNotExist(err) {
 		t.Fatalf("temporary DOCKER_CONFIG left on disk: %v", err)
+	}
+}
+
+// A package first pushed from a laptop belongs to no repository: GitHub answers the workflow's token with a bare 403.
+// The error says which permission is missing and the page where the owner gives it.
+func TestImage_PushRefusedSaysWhereToGiveThePermission(t *testing.T) {
+	dir := setupApp(t, true)
+	g, err := gorelease.New(fakeGit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.SetRootDir(dir)
+	refused := errors.New("exit status 1: unknown: unexpected status from HEAD request to https://ghcr.io/v2/acme/shop/blobs/sha256:7c: 403 Forbidden")
+	deps := &imageTestDeps{headOut: "abc123\n", tagOut: "abc123\n", repoOut: "acme/shop\n", pushErr: refused}
+	_, err = g.BuildImage("v1.2.0", deps.appDeps(t))
+	if !errors.Is(err, gorelease.ErrPackageNotWritable) || !errors.Is(err, refused) {
+		t.Fatalf("err = %v, want ErrPackageNotWritable with docker's answer", err)
+	}
+	for _, want := range []string{"https://github.com/orgs/acme/packages/container/shop/settings", "Manage Actions access", "acme/shop", "Write"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not say %q: %v", want, err)
+		}
+	}
+
+	deps.pushErr = errors.New("exit status 1: connection reset by peer")
+	if _, err = g.BuildImage("v1.2.0", deps.appDeps(t)); err == nil || errors.Is(err, gorelease.ErrPackageNotWritable) {
+		t.Fatalf("err = %v, want docker's answer alone: a network cut is not a missing permission", err)
 	}
 }
 
