@@ -65,7 +65,7 @@ func (c *CI) Check(p deploy.Plan, job deploy.Job) ([]deploy.Missing, error) {
 		missing = append(missing, deploy.Missing{
 			Item:  lang.Text("Release workflow not published"),
 			Why:   lang.Text("GitHub only runs the release workflow that the tag contains"),
-			Fix:   deploy.FixManual,
+			Fix:   deploy.FixByPublishing,
 			Steps: []lang.Text{lang.Text("Run gopush to publish the release workflow")},
 		})
 	}
@@ -84,7 +84,7 @@ func missingTag() deploy.Missing {
 	return deploy.Missing{
 		Item:  lang.Text("Git tag on HEAD"),
 		Why:   lang.Text("Release requires a version tag pointing to HEAD"),
-		Fix:   deploy.FixManual,
+		Fix:   deploy.FixByPublishing,
 		Steps: []lang.Text{lang.Text("Run gopush to commit and tag the new version")},
 	}
 }

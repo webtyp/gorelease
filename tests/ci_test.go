@@ -57,7 +57,7 @@ func TestCI_CheckProvisionsTheReleaseWorkflow(t *testing.T) {
 	}
 
 	missing, _ = ci.Check(deploy.Plan{}, deploy.Job{})
-	if len(missing) != 2 || missing[0].Item != "Release workflow not published" || missing[0].Fix != deploy.FixManual {
+	if len(missing) != 2 || missing[0].Item != "Release workflow not published" || missing[0].Fix != deploy.FixByPublishing || missing[1].Fix != deploy.FixByPublishing {
 		t.Fatalf("written but not committed must ask for gopush, got %+v", missing)
 	}
 
