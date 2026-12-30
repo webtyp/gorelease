@@ -21,6 +21,7 @@ On every pushed `v*` tag it builds each `cmd/<name>` for `update.ReleaseTargets`
 
 ```bash
 gorelease app <tag> <dir>  # inside an app's release workflow only: image + compose.yaml + manifest.txt into <dir>
+gorelease app-image <tag> <dir>  # on the computer that publishes: image.tar.gz + compose.yaml into <dir>, nothing is pushed
 gorelease version          # prints GORELEASE_VERSION
 ```
 
@@ -28,7 +29,11 @@ gorelease version          # prints GORELEASE_VERSION
 
 A self-hosted webtyp app declares `CI: gorelease.Actions` in `config/deploy.go` (with `Target: selfupdate.Server`). Its `.github/workflows/release.yml` is `gorelease.AppReleaseWorkflow()`, written by the DEPLOY tab (`NewCI(...).Provision`) and published by `gopush`. On every pushed `v*` tag GitHub runs it: `go run webtyp.com/gorelease/cmd/gorelease app <tag> dist` (the gorelease version the app's `go.mod` pins) builds and pushes the image with the workflow's own `GITHUB_TOKEN`, then writes `compose.yaml` (`selfupdate.ComposeFile`) and `manifest.txt` (`Version`, `Image`, `Digest`, `ComposeDigest`). The same recipe as every binary release then lists them in `checksums.txt`, signs it keyless with Sigstore and creates the Release once.
 
-No key exists on any developer machine: the server's supervisor accepts only what that workflow signed for that tag (`update.ReleaseOf(<owner/repo>)`), so a stolen laptop cannot publish a version. See the [App Release Flow](docs/diagrams/APP_RELEASE_FLOW.md).
+In this mode no key exists on any developer machine: the server's supervisor accepts only what that workflow signed for that tag (`update.ReleaseOf(<owner/repo>)`). See the [App Release Flow](docs/diagrams/APP_RELEASE_FLOW.md).
+
+### Apps: built on the computer that publishes them
+
+`gorelease.ThisComputer` (`NewLocalBuild`) builds the version here, so an update in the same local network takes seconds and never leaves it. It checks out the tag in a temporary folder (uncommitted work never reaches the server), runs the gorelease the app's `go.mod` pins (`app-image`), signs the result with the person's key and hands it to `selfupdate.Direct`, which sends it over SSH. It needs Docker on this computer. The server takes it only when that key is in its list, and lets it change nothing but the app's image: see [Who May Send a Version](https://github.com/webtyp/selfupdate/blob/main/docs/ARCHITECTURE.md#45-who-may-send-a-version).
 
 The build first generates the app's mains (`web/server/main.go`, `web/browser/main.go`, not committed) with the pinned `appkitc` and never touches `go.mod`. It refuses a dirty tree (a committed generated file such as `config/backend/migrations.go` that the pinned `appkitc` writes differently) and a tag that is not at HEAD. It does not run `gotest`: `gopush` ran it before pushing the tag, and only administrators create version tags. The resulting image holds:
 

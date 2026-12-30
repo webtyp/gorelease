@@ -28,3 +28,6 @@
 | [TestImage_NotApp](../tests/image_test.go) | Image Not App |
 | [TestImage_TagNotAtHead](../tests/image_test.go) | Image Tag Not At Head |
 | [TestWorkflowsAreInSync](../tests/workflow_sync_test.go) | Workflows Are In Sync |
+| [TestThisComputer_BuildsTheTagAndSignsIt](../tests/this_computer_test.go) | The version is built once from its tag in a folder of its own, signed with the person's key, and the folder is removed |
+| [TestThisComputer_SaysWhatItLacks](../tests/this_computer_test.go) | Without Docker or a tag it says so; an app with an old gorelease gets `ErrOldGorelease` |
+| [TestThisComputer_AppImageIsWrittenNotPushed](../tests/this_computer_test.go) | `app-image` writes the image and compose.yaml and pushes nothing |

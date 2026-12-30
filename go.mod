@@ -5,11 +5,12 @@ go 1.27.4
 require (
 	webtyp.com/appkitc v0.0.187
 	webtyp.com/command v0.0.4
-	webtyp.com/deploy v0.2.128
+	webtyp.com/crypto v0.0.34
+	webtyp.com/deploy v0.3.1
 	webtyp.com/ghaction v0.1.2
 	webtyp.com/git v0.0.16
 	webtyp.com/lang v0.1.30
-	webtyp.com/selfupdate v0.0.77
+	webtyp.com/selfupdate v0.3.0
 	webtyp.com/server v0.2.182
 	webtyp.com/sitec v0.2.171
 	webtyp.com/update v0.0.20
@@ -43,7 +44,6 @@ require (
 	webtyp.com/components v0.9.0 // indirect
 	webtyp.com/context v0.0.25 // indirect
 	webtyp.com/country v0.0.10 // indirect
-	webtyp.com/crypto v0.0.34 // indirect
 	webtyp.com/css v0.4.53 // indirect
 	webtyp.com/dbus v0.1.1 // indirect
 	webtyp.com/device v0.1.7 // indirect

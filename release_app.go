@@ -47,22 +47,15 @@ go run %s %s "${GITHUB_REF_NAME}" %s`, cliPackage, CommandApp, releaseDistDir),
 // keyless; the manifest carries the image digest and the compose digest, so that one signature covers all three.
 // Example: err := g.BuildAppRelease("v1.2.0", "dist", gorelease.AppDeps{})
 func (g *Gorelease) BuildAppRelease(tag, outDir string, deps AppDeps) error {
-	plan, err := deploy.Scan(g.rootDir)
+	plan, err := g.selfHostPlan()
 	if err != nil {
 		return err
-	}
-	if plan.Target != selfupdate.Server {
-		return ErrNotSelfHost
 	}
 	img, err := g.BuildImage(tag, deps)
 	if err != nil {
 		return err
 	}
-	compose, err := selfupdate.ComposeFile(selfupdate.App{
-		Name:   plan.Name,
-		Domain: plan.Domain,
-		Repo:   strings.TrimPrefix(img.Name, imageRegistry),
-	})
+	compose, err := composeOf(plan, strings.TrimPrefix(img.Name, imageRegistry))
 	if err != nil {
 		return err
 	}
@@ -75,14 +68,33 @@ func (g *Gorelease) BuildAppRelease(tag, outDir string, deps AppDeps) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	if err := writeFiles(outDir, map[string][]byte{update.ComposeAsset: compose, update.ManifestAsset: manifest}); err != nil {
 		return err
 	}
-	for name, data := range map[string][]byte{update.ComposeAsset: compose, update.ManifestAsset: manifest} {
-		if err := os.WriteFile(filepath.Join(outDir, name), data, 0o644); err != nil {
+	g.consoleOutput("✅ Release files → " + outDir)
+	return nil
+}
+
+func (g *Gorelease) selfHostPlan() (deploy.Plan, error) {
+	plan, err := deploy.Scan(g.rootDir)
+	if err == nil && plan.Target != selfupdate.Server {
+		err = ErrNotSelfHost
+	}
+	return plan, err
+}
+
+func composeOf(plan deploy.Plan, repo string) ([]byte, error) {
+	return selfupdate.ComposeFile(selfupdate.App{Name: plan.Name, Domain: plan.Domain, Repo: repo})
+}
+
+func writeFiles(dir string, files map[string][]byte) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
 			return err
 		}
 	}
-	g.consoleOutput("✅ Release files → " + outDir)
 	return nil
 }

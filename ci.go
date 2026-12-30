@@ -75,14 +75,18 @@ func (c *CI) Check(p deploy.Plan, job deploy.Job) ([]deploy.Missing, error) {
 		return nil, fmt.Errorf("git tag: %w", err)
 	}
 	if strings.TrimSpace(tags) == "" {
-		missing = append(missing, deploy.Missing{
-			Item:  lang.Text("Git tag on HEAD"),
-			Why:   lang.Text("Release requires a version tag pointing to HEAD"),
-			Fix:   deploy.FixManual,
-			Steps: []lang.Text{lang.Text("Run gopush to commit and tag the new version")},
-		})
+		missing = append(missing, missingTag())
 	}
 	return missing, nil
+}
+
+func missingTag() deploy.Missing {
+	return deploy.Missing{
+		Item:  lang.Text("Git tag on HEAD"),
+		Why:   lang.Text("Release requires a version tag pointing to HEAD"),
+		Fix:   deploy.FixManual,
+		Steps: []lang.Text{lang.Text("Run gopush to commit and tag the new version")},
+	}
 }
 
 // Provision writes the release workflow; gopush publishes it with the next version.

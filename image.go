@@ -24,8 +24,8 @@ var (
 	ErrNoDigest     = errors.New("gorelease: the registry did not report the image digest")
 	// ErrPackageNotWritable: ghcr.io answered 403 to the push; the error says where the owner gives the permission.
 	ErrPackageNotWritable = errors.New("gorelease: the repository may not write its image package")
-	// ErrNoRegistryToken: BuildImage has no GITHUB_TOKEN/GH_TOKEN to push with: it runs in the app's release workflow
-	// (AppReleaseWorkflow), never on a developer machine.
+	// ErrNoRegistryToken: BuildImage has no GITHUB_TOKEN/GH_TOKEN to push with: only the app's release workflow
+	// (AppReleaseWorkflow) pushes to the registry. A person's computer sends its image straight to the server (ThisComputer).
 	ErrNoRegistryToken = errors.New("gorelease: no GITHUB_TOKEN to push the image to ghcr.io (the app's release workflow builds it)")
 	// ErrNoOrigin: the app's origin remote is not a github.com repository, so the image has no ghcr.io name.
 	ErrNoOrigin = errors.New("gorelease: the app's origin remote is not a github.com repository")
@@ -91,102 +91,122 @@ func IsApp(dir string) bool {
 	return err == nil
 }
 
-// BuildImage builds the app's image for tag (latest tag when empty) and pushes it.
-// It generates the app's mains first, then refuses a dirty tree (a committed generated file that the pinned
-// appkitc would write differently) and a tag that is not HEAD.
+// BuildImage builds the app's image for tag (latest tag when empty) and pushes it (GitHub Actions).
 // Example: img, err := g.BuildImage("v1.2.0", gorelease.AppDeps{})
 func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
+	built, err := g.buildLocalImage(tag, deps)
+	if err != nil {
+		return Image{}, err
+	}
+	return g.pushImage(built, deps.run())
+}
+
+// builtImage is an image that only this machine's Docker has: a digest exists once a registry holds it.
+type builtImage struct{ repo, tag string }
+
+func (b builtImage) name() string { return imageRegistry + b.repo }
+func (b builtImage) ref() string  { return b.name() + ":" + b.tag }
+
+// buildLocalImage builds the image of tag (latest tag when empty) into this machine's Docker.
+// It generates the app's mains first, then refuses a dirty tree (a committed generated file that the pinned
+// appkitc would write differently) and a tag that is not HEAD.
+func (g *Gorelease) buildLocalImage(tag string, deps AppDeps) (builtImage, error) {
 	run, site := deps.run(), deps.site()
 	root := g.rootDir
 	if server.HasApp(root) {
 		// web/server/main.go and web/browser/main.go are not committed: generate them from the pinned appkitc (C10)
 		if err := deps.generate()(root); err != nil {
-			return Image{}, err
+			return builtImage{}, err
 		}
 	}
 	if !IsApp(root) {
-		return Image{}, ErrNotApp
+		return builtImage{}, ErrNotApp
 	}
 	if tag == "" {
 		t, err := g.git.GetLatestTag()
 		if err != nil {
-			return Image{}, err
+			return builtImage{}, err
 		}
 		tag = t
 	}
 	if out, err := run(root, nil, "git", "status", "--porcelain"); err != nil {
-		return Image{}, err
+		return builtImage{}, err
 	} else if strings.TrimSpace(out) != "" {
-		return Image{}, ErrDirtyTree
+		return builtImage{}, ErrDirtyTree
 	}
 	head, err := run(root, nil, "git", "rev-parse", "HEAD")
 	if err != nil {
-		return Image{}, err
+		return builtImage{}, err
 	}
 	tagged, err := run(root, nil, "git", "rev-list", "-n", "1", tag)
 	if err != nil {
-		return Image{}, err
+		return builtImage{}, err
 	}
 	if strings.TrimSpace(head) != strings.TrimSpace(tagged) {
-		return Image{}, ErrTagNotAtHead
+		return builtImage{}, ErrTagNotAtHead
 	}
 	// No gotest here: the tag exists because gopush ran gotest before pushing it, and only administrators create tags (D42).
 	origin, err := run(root, nil, "git", "config", "--get", "remote.origin.url")
 	if err != nil {
-		return Image{}, err
+		return builtImage{}, err
 	}
 	repo, err := gitmod.RepoOfGitHubURL(origin)
 	if err != nil {
-		return Image{}, ErrNoOrigin
+		return builtImage{}, ErrNoOrigin
 	}
 	repo = strings.ToLower(repo)
-	name := imageRegistry + repo
+	built := builtImage{repo: repo, tag: tag}
 
 	ctx, err := os.MkdirTemp("", "gorelease-image-*")
 	if err != nil {
-		return Image{}, err
+		return builtImage{}, err
 	}
 	defer os.RemoveAll(ctx)
 	app := filepath.Join(ctx, ctxAppDir)
 	for _, d := range []string{ctxCerts, ctxFiles} {
 		if err := os.MkdirAll(filepath.Join(app, d), 0o755); err != nil {
-			return Image{}, err
+			return builtImage{}, err
 		}
 	}
 	if err := site(root, filepath.Join(app, appPublicDir), filepath.Base(repo)); err != nil {
-		return Image{}, err
+		return builtImage{}, err
 	}
 	if _, err := run(root, crossEnv, "go", "build", "-trimpath", "-ldflags", "-s -w", "-o", filepath.Join(app, ctxServer), appServerPkg); err != nil {
-		return Image{}, err
+		return builtImage{}, err
 	}
 	for _, dir := range appMigrateDirs {
 		if _, err := os.Stat(filepath.Join(root, dir)); err == nil {
 			if _, err := run(root, crossEnv, "go", "build", "-trimpath", "-ldflags", "-s -w", "-o", filepath.Join(app, ctxMigrate), "./"+dir); err != nil {
-				return Image{}, err
+				return builtImage{}, err
 			}
 			break
 		}
 	}
 	if err := os.WriteFile(filepath.Join(ctx, dockerfileName), fmt.Appendf(nil, dockerfile, repo), 0o644); err != nil {
-		return Image{}, err
+		return builtImage{}, err
 	}
-	ref := name + ":" + tag
-	if _, err := run(ctx, nil, "docker", "build", "--platform", imagePlatform, "-t", ref, ctx); err != nil {
-		return Image{}, err
+	if _, err := run(ctx, nil, "docker", "build", "--platform", imagePlatform, "-t", built.ref(), ctx); err != nil {
+		return builtImage{}, err
 	}
+	return built, nil
+}
+
+// pushImage puts built in the registry, whose digest is what the manifest names.
+func (g *Gorelease) pushImage(built builtImage, run func(string, []string, string, ...string) (string, error)) (Image, error) {
+	ref := built.ref()
 	registry, err := registryLogin()
 	if err != nil {
 		return Image{}, err
 	}
 	defer os.RemoveAll(registry)
 	dockerEnv := []string{"DOCKER_CONFIG=" + registry}
-	if _, err := run(ctx, dockerEnv, "docker", "push", ref); err != nil {
+	if _, err := run("", dockerEnv, "docker", "push", ref); err != nil {
 		if strings.Contains(err.Error(), "403 Forbidden") {
-			return Image{}, packageNotWritable(repo, err)
+			return Image{}, packageNotWritable(built.repo, err)
 		}
 		return Image{}, err
 	}
-	pinned, err := run(ctx, dockerEnv, "docker", "inspect", "--format", inspectFormat, ref)
+	pinned, err := run("", dockerEnv, "docker", "inspect", "--format", inspectFormat, ref)
 	if err != nil {
 		return Image{}, err
 	}
@@ -194,7 +214,7 @@ func (g *Gorelease) BuildImage(tag string, deps AppDeps) (Image, error) {
 	if !ok || !strings.HasPrefix(digest, digestPrefix) {
 		return Image{}, ErrNoDigest
 	}
-	img := Image{Name: name, Tag: tag, Digest: digest}
+	img := Image{Name: built.name(), Tag: built.tag, Digest: digest}
 	g.consoleOutput("✅ Image → " + img.Reference())
 	return img, nil
 }
