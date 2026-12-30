@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"webtyp.com/deploy"
 	gitmod "webtyp.com/git"
@@ -81,6 +82,8 @@ type LocalBuildConfig struct {
 	PrivateKey []byte // signs each version; the server knows its public half (selfupdate.Direct.Publisher)
 	// Run runs git, go and docker in dir and returns stdout; nil = the real commands.
 	Run func(dir, name string, args ...string) (string, error)
+	// Log says what it is doing: a build takes around half a minute. nil = discarded.
+	Log func(...any)
 }
 
 // LocalBuild implements deploy.CI on the computer that publishes (ThisComputer).
@@ -106,6 +109,9 @@ func NewLocalBuild(cfg LocalBuildConfig) (*LocalBuild, error) {
 	}
 	if cfg.Run == nil {
 		cfg.Run = defaultRun
+	}
+	if cfg.Log == nil {
+		cfg.Log = func(...any) {}
 	}
 	return &LocalBuild{cfg: cfg, tag: (&CI{rootDir: cfg.RootDir, run: cfg.Run}).headTag}, nil
 }
@@ -172,6 +178,8 @@ func (b *LocalBuild) Package(version string) ([]byte, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
+	started := time.Now()
+	b.cfg.Log("building", version, "on this computer")
 	source, out := filepath.Join(tmp, "source"), filepath.Join(tmp, "out")
 	if _, err := b.cfg.Run(b.cfg.RootDir, "git", "worktree", "add", "--detach", source, version); err != nil {
 		return nil, err
@@ -195,6 +203,7 @@ func (b *LocalBuild) Package(version string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	b.cfg.Log(fmt.Sprintf("%s built in %d s: %d MB to send", version, int(time.Since(started).Seconds()), len(pack)>>20))
 	b.version, b.pack = version, pack
 	return pack, nil
 }

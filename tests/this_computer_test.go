@@ -99,6 +99,9 @@ func TestThisComputer_BuildsTheTagAndSignsIt(t *testing.T) {
 	if built != 1 || !slices.Contains(f.ran, "git worktree") {
 		t.Fatalf("built %d times: %q", built, f.ran)
 	}
+	if !strings.Contains(string(gorelease.Dictionary()), "Docker on this computer") {
+		t.Fatal("the steps it asks for have no translation to load")
+	}
 	files := map[string][]byte{}
 	for r := tar.NewReader(bytes.NewReader(pack)); ; {
 		h, err := r.Next()
