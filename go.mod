@@ -12,7 +12,7 @@ require (
 	webtyp.com/lang v0.1.30
 	webtyp.com/selfupdate v0.4.0
 	webtyp.com/server v0.2.182
-	webtyp.com/sitec v0.2.171
+	webtyp.com/sitec v0.2.172
 	webtyp.com/update v0.0.20
 )
 
