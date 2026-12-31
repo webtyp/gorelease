@@ -10,10 +10,10 @@ require (
 	webtyp.com/ghaction v0.1.2
 	webtyp.com/git v0.0.16
 	webtyp.com/lang v0.1.30
-	webtyp.com/selfupdate v0.4.0
+	webtyp.com/selfupdate v0.4.1
 	webtyp.com/server v0.2.182
 	webtyp.com/sitec v0.2.172
-	webtyp.com/update v0.0.20
+	webtyp.com/update v0.0.21
 )
 
 require (
